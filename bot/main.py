@@ -1,4 +1,5 @@
 """Точка входу бота: python -m bot.main (запускати з кореня репозиторію)."""
+
 import asyncio
 import logging
 import os
@@ -8,33 +9,17 @@ from dotenv import load_dotenv
 
 from .db import Database
 from .handlers import build_router
+from .mqtt_client import MqttBridge, MqttConfig
 
 log = logging.getLogger(__name__)
-
-
-def _load_publisher():
-    """Бере publish_schedule з bot/mqtt_client.py (D4), а поки його немає — заглушка.
-
-    Заглушка кидає виняток, тож бот чесно відповідає «збережено, але не надіслано»,
-    а не вдає, що розклад дійшов.
-    """
-    try:
-        from .mqtt_client import publish_schedule
-        return publish_schedule
-    except ModuleNotFoundError as e:
-        if e.name != f"{__package__}.mqtt_client":
-            raise  # це не «модуля ще немає», а справжня помилка імпорту всередині нього
-
-        async def stub(schedule: dict) -> None:
-            raise RuntimeError("MQTT-клієнт ще не підключено (завдання D4)")
-
-        return stub
 
 
 def _require_env(name: str) -> str:
     value = os.environ.get(name, "").strip()
     if not value:
-        raise SystemExit(f"Не задано {name}. Скопіюйте .env.example у .env і заповніть.")
+        raise SystemExit(
+            f"Не задано {name}. Скопіюйте .env.example у .env і заповніть."
+        )
     return value
 
 
@@ -45,13 +30,26 @@ async def main() -> None:
         chat_id = int(_require_env("ALLOWED_CHAT_ID"))
     except ValueError:
         raise SystemExit("ALLOWED_CHAT_ID має бути числом (id вашого чату з ботом).")
+    device_id = _require_env("DEVICE_ID")
 
     db = Database(os.environ.get("DB_PATH", "focusdesk.db"))
+
+    bridge = MqttBridge(MqttConfig.from_env())
+    await bridge.start()
+
+    async def publish(schedule: dict) -> None:
+        await bridge.publish_schedule(device_id, schedule)
+        if not bridge.connected:
+            raise RuntimeError("Немає зв'язку з брокером: розклад у черзі, дійде після перепідключення")
+
     dp = Dispatcher()
-    dp.include_router(build_router(db, _load_publisher(), chat_id))
+    dp.include_router(build_router(db, publish, chat_id))
     bot = Bot(token=token)
     log.info("Бот запущено")
-    await dp.start_polling(bot)
+    try:
+        await dp.start_polling(bot)
+    finally:
+        await bridge.stop()
 
 
 if __name__ == "__main__":
