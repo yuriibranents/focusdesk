@@ -16,6 +16,8 @@
 #include "ld2410_parser.h"
 #include "presence_filter.h"
 #include "presence_hw.h"
+#include "state_saver.h"
+#include "storage_nvs.h"
 
 static const char *TAG = "app";
 
@@ -35,6 +37,11 @@ static fd_hb_t          s_hb;
 static config_t         s_cfg;
 static task_scheduler_t s_ts;       /* ~1,4 КБ: static, а не на стеку задачі */
 static arbiter_t        s_arb;      /* ~0,7 КБ: теж static */
+static fd_saver_t       s_saver;    /* ~2,5 КБ: static (B8) */
+
+/* Logic Task тепер ще пише в NVS: стек більший за FD_STACK_LOGIC (4096).
+ * TODO: підняти FD_STACK_LOGIC у focusdesk_common.h окремим PR (потрібен approve трьох). */
+#define LOGIC_STACK_BYTES 6144
 
 static uint32_t now_ms(void)
 {
@@ -132,6 +139,12 @@ static void handle_tick(uint32_t dt_s, sitting_monitor_t *sm,
 
     ui_cmd_t cmd;
     if (arb_tick(&s_arb, dt_s, &cmd)) post_ui_cmd(&cmd);
+
+    /* B8: збереження стану в NVS (політика всередині fd_saver_tick) */
+    uint32_t saved = fd_saver_tick(&s_saver, dt_s, sm, fs, &s_ts);
+    if (saved & FD_SAVE_RT)    ESP_LOGI(TAG, "storage: runtime saved (#%u)", (unsigned)s_saver.writes_rt);
+    if (saved & FD_SAVE_SCHED) ESP_LOGI(TAG, "storage: schedule saved (#%u)", (unsigned)s_saver.writes_sched);
+    if (saved & FD_SAVE_ERR)   ESP_LOGW(TAG, "storage: write failed (errors=%u)", (unsigned)s_saver.write_errors);
 }
 
 static void logic_task(void *arg)
@@ -143,8 +156,30 @@ static void logic_task(void *arg)
     fs_init(&fs, &s_cfg);
     ts_init(&s_ts, &s_cfg);
     arb_init(&s_arb);
+
+    /* B8: відновлення стану після перезапуску */
+    fd_kv_t kv;
+    if (storage_nvs_open(&kv) == FD_OK) {
+        fd_saver_init(&s_saver, &kv, &s_cfg);
+        uint32_t r = fd_saver_restore(&s_saver, &sm, &fs, &s_ts);
+        ESP_LOGI(TAG, "storage: restore=0x%x (1=schedule 2=runtime 4=corrupt) sm=%s sit=%us fs=%s rem=%us sched_v=%u",
+                 (unsigned)r, sm_state_name(sm_state(&sm)), (unsigned)sm_sit_seconds(&sm),
+                 fs_state_name(fs_state(&fs)), (unsigned)fs_remaining_seconds(&fs),
+                 (unsigned)ts_schedule_version(&s_ts));
+        if (r & FD_REST_SCHED) {
+            ui_cmd_t cmd;
+            const schedule_t *cur = ts_schedule(&s_ts);
+            if (arb_sync_tasks(&s_arb, cur->tasks, cur->task_count, &cmd)) post_ui_cmd(&cmd);
+        }
+    } else {
+        ESP_LOGE(TAG, "storage: NVS unavailable, running without persistence");
+        fd_saver_init(&s_saver, &(fd_kv_t){0}, &s_cfg);     /* kv.write == NULL: тік нічого не пише */
+    }
 #if FD_SIM_DEMO
-    /* Демо-розклад: задача через 30 с після старту (замінить MQTT від C/D). */
+    /* Демо-розклад: задача через 30 с після старту (замінить MQTT від C/D).
+     * Лише якщо після відновлення розкладу ще нема (щоб перезапуск не скидав
+     * статуси; для повторного демо: idf.py erase-flash). */
+    if (ts_schedule_version(&s_ts) == 0) {
     static schedule_t demo;
     memset(&demo, 0, sizeof(demo));
     demo.schedule_version = 1;
@@ -153,6 +188,7 @@ static void logic_task(void *arg)
     demo.tasks[0].time_utc = FD_SIM_UTC_BASE + 30;
     strncpy(demo.tasks[0].text, "Demo task", FD_TEXT_MAX - 1);
     (void)apply_schedule(&demo);
+    }
 #endif
 
     uint32_t last_tick_ms = now_ms();
@@ -173,6 +209,13 @@ static void logic_task(void *arg)
             handle_tick(dt_s, &sm, &fs);
         }
         app_heartbeat(FD_HB_LOGIC);
+
+        static uint32_t last_wm_ms;
+        if ((uint32_t)(now_ms() - last_wm_ms) >= 60000u) {
+            last_wm_ms = now_ms();
+            ESP_LOGI(TAG, "logic stack free min: %u bytes",
+                     (unsigned)uxTaskGetStackHighWaterMark(NULL));
+        }
     }
 }
 
@@ -373,7 +416,7 @@ fd_err_t app_tasks_start(void)
     fd_hb_init(&s_hb, FD_HB_TIMEOUT_MS, now_ms());
 
     bool ok =
-        spawn(logic_task,    "logic",    FD_STACK_LOGIC,    FD_PRIO_LOGIC,    FD_CORE_APP)  &&
+        spawn(logic_task,    "logic",    LOGIC_STACK_BYTES, FD_PRIO_LOGIC,    FD_CORE_APP)  &&
         spawn(ui_task,       "ui",       FD_STACK_UI,       FD_PRIO_UI,       FD_CORE_APP)  &&
         spawn(presence_task, "presence", 4096,              FD_PRIO_PRESENCE, FD_CORE_APP)  &&
         spawn(sync_task,     "sync",     FD_STACK_SYNC,     FD_PRIO_SYNC,     FD_CORE_SYNC) &&
