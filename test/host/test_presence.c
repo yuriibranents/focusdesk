@@ -109,6 +109,29 @@ static void test_parser(void)
     CHECK(p.frames_ok < 3);
 }
 
+static void test_range(void)
+{
+    ld2410_frame_t f; memset(&f, 0, sizeof f);
+    CHECK(ld2410_nearest_cm(&f) == 0xFFFF && !ld2410_present_within(&f, 150));
+
+    f.target_state = 1; f.moving_cm = 120; f.still_cm = 400;
+    CHECK(ld2410_nearest_cm(&f) == 120 && ld2410_present_within(&f, 150));
+    f.moving_cm = 151;
+    CHECK(!ld2410_present_within(&f, 150) && ld2410_present_within(&f, 151));
+
+    f.target_state = 2; f.still_cm = 372; f.moving_cm = 5;
+    CHECK(ld2410_nearest_cm(&f) == 372 && !ld2410_present_within(&f, 150));
+
+    f.target_state = 3; f.moving_cm = 372; f.still_cm = 60;
+    CHECK(ld2410_nearest_cm(&f) == 60 && ld2410_present_within(&f, 150));
+    f.moving_cm = 50; f.still_cm = 372;
+    CHECK(ld2410_nearest_cm(&f) == 50 && ld2410_present_within(&f, 150));
+    f.moving_cm = 200; f.still_cm = 300;
+    CHECK(!ld2410_present_within(&f, 150));
+
+    CHECK(ld2410_nearest_cm(NULL) == 0xFFFF && !ld2410_present_within(NULL, 150));
+}
+
 static bool samp(presence_filter_t *pf, bool raw, uint32_t t, event_type_t *ty)
 {
     event_t e;
@@ -196,6 +219,7 @@ static void test_filter(void)
 int main(void)
 {
     test_parser();
+    test_range();
     test_filter();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

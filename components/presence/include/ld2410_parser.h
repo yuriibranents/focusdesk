@@ -46,11 +46,19 @@ void ld2410_init(ld2410_parser_t *p);
 /* Подати один байт. true: завершено коректний кадр даних, він у *out. */
 bool ld2410_feed(ld2410_parser_t *p, uint8_t byte, ld2410_frame_t *out);
 
-/* Є ціль (рух або нерухома). */
+/* Є ціль (рух або нерухома), на будь-якій відстані. */
 static inline bool ld2410_present(const ld2410_frame_t *f)
 {
     return f && f->target_state != 0;
 }
+
+/* Відстань до найближчої активної цілі, см:
+ * стан 1 -> рух, 2 -> нерухома, 3 -> менша з двох. 0xFFFF, якщо цілі нема. */
+uint16_t ld2410_nearest_cm(const ld2410_frame_t *f);
+
+/* Ціль є і вона не далі за max_cm. Радар за замовчуванням бачить на ~6 м,
+ * а настільному пристрою потрібна лише зона біля столу. */
+bool ld2410_present_within(const ld2410_frame_t *f, uint16_t max_cm);
 
 #ifdef __cplusplus
 }
