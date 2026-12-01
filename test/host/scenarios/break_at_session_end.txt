@@ -1,0 +1,9 @@
+# Перерва в момент завершення сесії (E9): поріг сидіння 6 хв збігається
+# із завершенням 6-хвилинної сесії.
+config sit_threshold_min 6
+goal 1 6 Edge case
+0     schedule 1
+1     select 1
+2     start
+3     back
+end 400

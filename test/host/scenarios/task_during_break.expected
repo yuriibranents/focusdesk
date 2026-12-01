@@ -1,0 +1,15 @@
+t=0 IN    schedule 1
+t=0 EVENT SCHEDULE_UPDATED id=0 value=1 text=""
+t=1 IN    back
+t=3601 EVENT BREAK_DUE id=0 value=60 text=""
+t=3601 UI    screen=BREAK ring=PULSE rgb=255,160,0 rv=0 sound=BEEP_SHORT value=0 text="Час на перерву"
+t=3700 EVENT TASK_DUE id=1 value=0 text="Call dentist"
+t=3700 UI    screen=TASK ring=BLINK_FAST rgb=255,0,0 rv=0 sound=BEEP_FAST value=1 text="Call dentist"
+t=3760 EVENT TASK_DUE id=1 value=1 text="Call dentist"
+t=3760 UI    screen=TASK ring=BLINK_FAST rgb=255,0,0 rv=0 sound=BEEP_FAST value=1 text="Call dentist"
+t=3760 IN    seen
+t=3760 EVENT TASK_SEEN id=1 value=0 text="Call dentist"
+t=3760 UI    screen=BREAK ring=PULSE rgb=255,160,0 rv=0 sound=NONE value=0 text="Час на перерву"
+t=3800 IN    done 1
+t=3800 EVENT TASK_DONE id=1 value=0 text="Call dentist"
+END t=3900 sm=BREAK_DUE sit=3899s fs=IDLE rem=0s tasks_due=0

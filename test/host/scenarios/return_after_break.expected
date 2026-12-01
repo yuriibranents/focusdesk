@@ -1,0 +1,11 @@
+t=0 IN    back
+t=3600 EVENT BREAK_DUE id=0 value=60 text=""
+t=3600 UI    screen=BREAK ring=PULSE rgb=255,160,0 rv=0 sound=BEEP_SHORT value=0 text="Час на перерву"
+t=3700 IN    lost
+t=4300 EVENT BREAK_DONE id=0 value=10 text=""
+t=4300 UI    screen=IDLE ring=STATIC rgb=0,30,60 rv=0 sound=NONE value=0 text=""
+t=4900 EVENT ABSENCE_ALERT id=0 value=20 text=""
+t=4900 UI    screen=ABSENCE_ALERT ring=BLINK_SLOW rgb=255,90,0 rv=0 sound=BEEP_SLOW value=0 text="Повернись!"
+t=5200 IN    back
+t=5200 UI    screen=IDLE ring=STATIC rgb=0,30,60 rv=0 sound=NONE value=0 text=""
+END t=5300 sm=SITTING sit=100s fs=IDLE rem=0s tasks_due=0
