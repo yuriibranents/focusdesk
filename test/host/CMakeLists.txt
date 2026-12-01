@@ -104,3 +104,34 @@ foreach(sc sitting_break focus_session task_during_break return_after_break
     COMMAND replay ${CMAKE_CURRENT_SOURCE_DIR}/scenarios/${sc}.txt
             --check ${CMAKE_CURRENT_SOURCE_DIR}/scenarios/${sc}.expected)
 endforeach()
+
+add_executable(test_ui_core
+  test_ui_core.c
+  ../../components/display/screens.c
+  ../../components/display/display_text.c
+  ../../components/ui/ui_core.c
+  ../../components/ui/ui_hw_log.c)
+target_include_directories(test_ui_core PRIVATE
+  ../../components/focusdesk_common/include
+  ../../components/display/include
+  ../../components/ui/include)
+add_test(NAME ui_core COMMAND test_ui_core)
+
+add_executable(ui_demo
+  ui_demo.c
+  ../../components/display/screens.c
+  ../../components/display/display_text.c
+  ../../components/ui/ui_core.c
+  ../../components/ui/ui_hw_log.c
+  ../../components/focus_session/focus_session.c
+  ../../components/task_scheduler/task_scheduler.c
+  ../../components/arbiter/arbiter.c)
+target_include_directories(ui_demo PRIVATE
+  ../../components/focusdesk_common/include
+  ../../components/display/include
+  ../../components/ui/include
+  ../../components/focus_session/include
+  ../../components/task_scheduler/include
+  ../../components/arbiter/include)
+add_test(NAME ui_demo
+  COMMAND ui_demo --check ${CMAKE_CURRENT_SOURCE_DIR}/ui_screens.expected)
