@@ -16,8 +16,16 @@ extern "C" {
 
 #define PRESENCE_UART_NUM    1
 #define PRESENCE_BAUD        256000
-#define PRESENCE_PIN_A       18     /* за схемою A: 21 = RX, 18 = TX */
-#define PRESENCE_PIN_B       21
+/* Піни з боку ESP32 (перевірено на платі з радаром).
+ * Схема A підписана з боку РАДАРА: «RX радара» = GPIO21, «TX радара» = GPIO18.
+ * Тому для ESP32: RX = GPIO18 (сюди йде TX радара), TX = GPIO21. */
+#define PRESENCE_PIN_RX      18
+#define PRESENCE_PIN_TX      21
+
+/* Скільки метрів від радара вважається «людина за столом» (см). */
+#ifndef PRESENCE_MAX_DIST_CM
+#define PRESENCE_MAX_DIST_CM 150
+#endif
 
 /* Запустити UART. rx_pin/tx_pin: номери GPIO ESP32 (rx — куди йде TX радара). */
 fd_err_t presence_hw_init(int rx_pin, int tx_pin);

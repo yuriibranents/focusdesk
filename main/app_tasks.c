@@ -210,8 +210,8 @@ static void presence_task(void *arg)
 static void presence_task(void *arg)
 {
     (void)arg;
-    int rx = PRESENCE_PIN_B;            /* 21 = RX за схемою A */
-    int tx = PRESENCE_PIN_A;            /* 18 = TX */
+    int rx = PRESENCE_PIN_RX;           /* GPIO18: сюди йде TX радара */
+    int tx = PRESENCE_PIN_TX;           /* GPIO21 */
 
     ld2410_init(&s_parser);
     pf_init(&s_pf, &s_cfg, RADAR_SENSOR_TIMEOUT_MS, now_ms());
@@ -236,7 +236,7 @@ static void presence_task(void *arg)
 
         for (int i = 0; i < n; i++) {
             if (ld2410_feed(&s_parser, buf[i], &fr)) {
-                if (pf_sample(&s_pf, ld2410_present(&fr), t, &ev)) {
+                if (pf_sample(&s_pf, ld2410_present_within(&fr, PRESENCE_MAX_DIST_CM), t, &ev)) {
                     ESP_LOGI(TAG, "presence: %s",
                              ev.type == EVT_PRESENCE_BACK ? "BACK" : "LOST");
                     post_event(&ev);
@@ -248,7 +248,7 @@ static void presence_task(void *arg)
             post_event(&ev);
         }
 
-        /* Жодного коректного кадру з самого старту: можливо, RX/TX навпаки. */
+        /* Жодного коректного кадру з самого старту: запасний варіант, якщо RX/TX навпаки. */
         if (s_parser.frames_ok == 0 && (uint32_t)(t - last_swap_ms) >= RADAR_SWAP_AFTER_MS) {
             int tmp = rx; rx = tx; tx = tmp;
             ESP_LOGW(TAG, "presence: no frames, swapping pins -> RX=GPIO%d TX=GPIO%d", rx, tx);
@@ -262,7 +262,7 @@ static void presence_task(void *arg)
             ESP_LOGI(TAG, "radar: frames=%u bad=%u skipped=%u raw=%d state=%d det=%ucm mov=%ucm/%u still=%ucm/%u | stable=%s sensor=%s",
                      (unsigned)s_parser.frames_ok, (unsigned)s_parser.frames_bad,
                      (unsigned)s_parser.bytes_skipped,
-                     (int)ld2410_present(&fr), (int)fr.target_state,
+                     (int)ld2410_present_within(&fr, PRESENCE_MAX_DIST_CM), (int)fr.target_state,
                      (unsigned)fr.detect_cm, (unsigned)fr.moving_cm, (unsigned)fr.moving_energy,
                      (unsigned)fr.still_cm, (unsigned)fr.still_energy,
                      pf_present(&s_pf) ? "PRESENT" : "ABSENT",

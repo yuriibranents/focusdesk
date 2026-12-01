@@ -87,3 +87,19 @@ bool ld2410_feed(ld2410_parser_t *p, uint8_t byte, ld2410_frame_t *out)
     }
     return false;
 }
+
+uint16_t ld2410_nearest_cm(const ld2410_frame_t *f)
+{
+    if (!f) return 0xFFFF;
+    switch (f->target_state) {
+    case 1:  return f->moving_cm;
+    case 2:  return f->still_cm;
+    case 3:  return f->moving_cm < f->still_cm ? f->moving_cm : f->still_cm;
+    default: return 0xFFFF;
+    }
+}
+
+bool ld2410_present_within(const ld2410_frame_t *f, uint16_t max_cm)
+{
+    return f && f->target_state != 0 && ld2410_nearest_cm(f) <= max_cm;
+}
