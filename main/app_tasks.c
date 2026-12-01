@@ -18,6 +18,7 @@
 #include "presence_hw.h"
 #include "state_saver.h"
 #include "storage_nvs.h"
+#include "event_generator.h"
 
 static const char *TAG = "app";
 
@@ -235,17 +236,26 @@ static void post_event(const event_t *e)
 }
 
 #if FD_SIM_PRESENCE
+/* Присутність без радара: event_generator повторює сценарій по колу (40 с):
+ * людина з'являється на 3-й секунді й відходить на 23-й. */
+static const evg_step_t k_sim_presence[] = {
+    { 3, EVG_BACK, 0 },
+    { 23, EVG_LOST, 0 },
+};
+
 static void presence_task(void *arg)
 {
     (void)arg;
     ESP_LOGW(TAG, "presence: SIMULATED (no radar)");
-    uint32_t sec = 0;
-    for (;;) {
+    evg_t gen;
+    (void)evg_init(&gen, k_sim_presence, sizeof k_sim_presence / sizeof k_sim_presence[0], 40);
+    for (uint32_t sec = 0;; sec++) {
         app_heartbeat(FD_HB_PRESENCE);
-        uint32_t phase = sec % 40u;
-        if (phase == 3u)  post_simple(EVT_PRESENCE_BACK, 0);
-        if (phase == 23u) post_simple(EVT_PRESENCE_LOST, 0);
-        sec++;
+        evg_step_t step;
+        while (evg_poll(&gen, sec, &step)) {
+            event_t ev;
+            if (evg_to_event(&step, esp_timer_get_time(), &ev)) post_event(&ev);
+        }
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
@@ -317,13 +327,24 @@ static void presence_task(void *arg)
 #endif
 
 #if FD_SIM_DEMO
-/* Демо кнопок до роботи C: «бачу» на 100-й с, «виконано» на 110-й. */
+/* Демо кнопок до роботи C: «бачу» на 100-й с, «виконано» на 110-й
+ * (один раз, без повтору). */
+static const evg_step_t k_sim_buttons[] = {
+    { 100, EVG_SEEN, 0 },
+    { 110, EVG_DONE, 0 },
+};
+
 static void demo_task(void *arg)
 {
     (void)arg;
+    evg_t gen;
+    (void)evg_init(&gen, k_sim_buttons, sizeof k_sim_buttons / sizeof k_sim_buttons[0], 0);
     for (uint32_t sec = 0;; sec++) {
-        if (sec == 100u) post_simple(EVT_TASK_SEEN, 0);
-        if (sec == 110u) post_simple(EVT_TASK_DONE, 0);
+        evg_step_t step;
+        while (evg_poll(&gen, sec, &step)) {
+            event_t ev;
+            if (evg_to_event(&step, esp_timer_get_time(), &ev)) post_event(&ev);
+        }
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }

@@ -1,0 +1,12 @@
+t=0 IN    schedule 1
+t=0 EVENT SCHEDULE_UPDATED id=0 value=1 text=""
+t=1 IN    select 1
+t=2 IN    start
+t=2 EVENT FOCUS_START id=1 value=6 text="Edge case"
+t=2 UI    screen=FOCUS ring=PROGRESS rgb=0,200,80 rv=0 sound=NONE value=360 text="Edge case"
+t=3 IN    back
+t=362 EVENT FOCUS_DONE id=1 value=6 text="Edge case"
+t=362 UI    screen=FOCUS ring=PULSE rgb=0,255,100 rv=100 sound=BEEP_DONE value=0 text="Edge case"
+t=363 EVENT BREAK_DUE id=0 value=6 text=""
+t=363 UI    screen=BREAK ring=PULSE rgb=255,160,0 rv=0 sound=BEEP_SHORT value=0 text="Час на перерву"
+END t=400 sm=BREAK_DUE sit=397s fs=IDLE rem=0s tasks_due=0

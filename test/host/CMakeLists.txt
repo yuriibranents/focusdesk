@@ -76,3 +76,31 @@ target_include_directories(test_storage PRIVATE
   ../../components/focus_session/include
   ../../components/task_scheduler/include)
 add_test(NAME storage COMMAND test_storage)
+add_executable(test_event_generator
+  test_event_generator.c
+  ../../components/event_generator/event_generator.c)
+target_include_directories(test_event_generator PRIVATE
+  ../../components/focusdesk_common/include
+  ../../components/event_generator/include)
+add_test(NAME event_generator COMMAND test_event_generator)
+
+add_executable(replay
+  replay.c
+  ../../components/event_generator/event_generator.c
+  ../../components/sitting_monitor/sitting_monitor.c
+  ../../components/focus_session/focus_session.c
+  ../../components/task_scheduler/task_scheduler.c
+  ../../components/arbiter/arbiter.c)
+target_include_directories(replay PRIVATE
+  ../../components/focusdesk_common/include
+  ../../components/event_generator/include
+  ../../components/sitting_monitor/include
+  ../../components/focus_session/include
+  ../../components/task_scheduler/include
+  ../../components/arbiter/include)
+foreach(sc sitting_break focus_session task_during_break return_after_break
+           session_and_task break_at_session_end)
+  add_test(NAME scenario_${sc}
+    COMMAND replay ${CMAKE_CURRENT_SOURCE_DIR}/scenarios/${sc}.txt
+            --check ${CMAKE_CURRENT_SOURCE_DIR}/scenarios/${sc}.expected)
+endforeach()

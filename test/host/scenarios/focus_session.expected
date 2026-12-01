@@ -1,0 +1,33 @@
+t=0 IN    schedule 1
+t=0 EVENT SCHEDULE_UPDATED id=0 value=1 text=""
+t=1 IN    back
+t=2 IN    select 1
+t=3 IN    start
+t=3 EVENT FOCUS_START id=1 value=5 text="Deep work"
+t=3 UI    screen=FOCUS ring=PROGRESS rgb=0,200,80 rv=0 sound=NONE value=300 text="Deep work"
+t=60 IN    lost
+t=60 EVENT FOCUS_PAUSE id=1 value=243 text="Deep work"
+t=60 UI    screen=FOCUS_PAUSED ring=PULSE rgb=0,120,255 rv=0 sound=NONE value=243 text="Deep work"
+t=100 IN    back
+t=100 EVENT FOCUS_RESUME id=1 value=243 text="Deep work"
+t=100 UI    screen=FOCUS ring=PROGRESS rgb=0,200,80 rv=19 sound=NONE value=243 text="Deep work"
+t=343 EVENT FOCUS_DONE id=1 value=5 text="Deep work"
+t=343 UI    screen=FOCUS ring=PULSE rgb=0,255,100 rv=100 sound=BEEP_DONE value=0 text="Deep work"
+t=352 UI    screen=IDLE ring=STATIC rgb=0,30,60 rv=0 sound=NONE value=0 text=""
+t=400 IN    select 2
+t=401 IN    start
+t=401 EVENT FOCUS_START id=2 value=3 text="Reading"
+t=401 UI    screen=FOCUS ring=PROGRESS rgb=0,200,80 rv=0 sound=NONE value=180 text="Reading"
+t=410 IN    lost
+t=410 EVENT FOCUS_PAUSE id=2 value=171 text="Reading"
+t=410 UI    screen=FOCUS_PAUSED ring=PULSE rgb=0,120,255 rv=0 sound=NONE value=171 text="Reading"
+t=1010 EVENT BREAK_DONE id=0 value=10 text=""
+t=1010 EVENT FOCUS_SUSPENDED id=2 value=171 text="Reading"
+t=1010 UI    screen=FOCUS_PAUSED ring=STATIC rgb=60,60,90 rv=0 sound=NONE value=171 text="Reading"
+t=1100 IN    start
+t=1100 EVENT FOCUS_RESUME id=2 value=171 text="Reading"
+t=1100 UI    screen=FOCUS ring=PROGRESS rgb=0,200,80 rv=5 sound=NONE value=171 text="Reading"
+t=1271 EVENT FOCUS_DONE id=2 value=3 text="Reading"
+t=1271 UI    screen=FOCUS ring=PULSE rgb=0,255,100 rv=100 sound=BEEP_DONE value=0 text="Reading"
+t=1280 UI    screen=IDLE ring=STATIC rgb=0,30,60 rv=0 sound=NONE value=0 text=""
+END t=1400 sm=ABSENT sit=0s fs=IDLE rem=0s tasks_due=0
