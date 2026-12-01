@@ -102,8 +102,17 @@ class Emulator:
                 )
                 return
             self.schedule = data
-            self.task_status = {t["id"]: "SCHEDULED" for t in tasks}
-            self.due_at = {}
+
+            self.task_status = {
+                t["id"]: self.task_status.get(t["id"], "SCHEDULED")
+                for t in tasks
+            }
+
+            self.due_at = {
+                tid: timestamp
+                for tid, timestamp in self.due_at.items()
+                if tid in self.task_status
+            }
         print(
             f"[schedule] прийнято v{version}: "
             f"{len(goals)} цілей, {len(tasks)} задач"
