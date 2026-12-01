@@ -62,3 +62,17 @@ target_include_directories(test_presence PRIVATE
   ../../components/focusdesk_common/include
   ../../components/presence/include)
 add_test(NAME presence COMMAND test_presence)
+add_executable(test_storage
+  test_storage.c
+  ../../components/storage/state_codec.c
+  ../../components/storage/state_saver.c
+  ../../components/sitting_monitor/sitting_monitor.c
+  ../../components/focus_session/focus_session.c
+  ../../components/task_scheduler/task_scheduler.c)
+target_include_directories(test_storage PRIVATE
+  ../../components/focusdesk_common/include
+  ../../components/storage/include
+  ../../components/sitting_monitor/include
+  ../../components/focus_session/include
+  ../../components/task_scheduler/include)
+add_test(NAME storage COMMAND test_storage)
