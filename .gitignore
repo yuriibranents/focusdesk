@@ -25,3 +25,8 @@ __pycache__/
 .idea/
 *.log
 tools/out/
+
+# Mosquitto runtime files and credentials
+deploy/mosquitto/config/passwd
+deploy/mosquitto/data/
+deploy/mosquitto/log/

@@ -1,0 +1,11 @@
+user bot
+topic write focusdesk/+/schedule
+topic read focusdesk/+/event
+topic read focusdesk/+/status
+topic read focusdesk/+/ack
+
+user device
+topic read focusdesk/+/schedule
+topic write focusdesk/+/event
+topic write focusdesk/+/status
+topic write focusdesk/+/ack
