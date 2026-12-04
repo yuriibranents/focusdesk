@@ -1,0 +1,25 @@
+menu "FocusDesk Sync"
+
+    config FD_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+        help
+            Wi-Fi network name.
+
+    config FD_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+        help
+            Wi-Fi network password.
+            Do not commit credentials to Git.
+
+    config FD_SNTP_SERVER
+        string "SNTP server"
+        default "pool.ntp.org"
+
+    config FD_WIFI_RECONNECT_MS
+        int "Wi-Fi reconnect interval (ms)"
+        range 1000 60000
+        default 5000
+
+endmenu

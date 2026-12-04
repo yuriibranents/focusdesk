@@ -1,6 +1,7 @@
 #include "app_tasks.h"
 
 #include <string.h>
+#include <stdatomic.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -19,6 +20,9 @@
 #include "state_saver.h"
 #include "storage_nvs.h"
 #include "event_generator.h"
+#include "sync_wifi.h"
+#include "sync_time.h"
+
 
 static const char *TAG = "app";
 
@@ -29,7 +33,7 @@ static const char *TAG = "app";
 #define FD_SIM_PRESENCE 0
 #endif
 #ifndef FD_SIM_DEMO
-#define FD_SIM_DEMO 1
+#define FD_SIM_DEMO 0
 #endif
 
 #define FD_SIM_UTC_BASE 1800000000LL
@@ -39,6 +43,7 @@ static config_t         s_cfg;
 static task_scheduler_t s_ts;       /* ~1,4 КБ: static, а не на стеку задачі */
 static arbiter_t        s_arb;      /* ~0,7 КБ: теж static */
 static fd_saver_t       s_saver;    /* ~2,5 КБ: static (B8) */
+static atomic_bool s_logic_ready = false;
 
 /* Logic Task тепер ще пише в NVS: стек більший за FD_STACK_LOGIC (4096).
  * TODO: підняти FD_STACK_LOGIC у focusdesk_common.h окремим PR (потрібен approve трьох). */
@@ -49,14 +54,16 @@ static uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-/* Unix-час UTC або -1, якщо невідомий.
- * TODO(C): після SNTP повертати справжній UTC (time(NULL)). */
+/* Unix-час UTC від SNTP або -1 до першої синхронізації.
+ * У демонстраційному режимі використовується вигаданий UTC. *//* Єдина точка прийому розкладу: C/D викличуть її з Sync Task. Після нового
+ * розкладу арбітр синхронізує список DUE-задач. */
 static fd_unix_t utc_now(void)
 {
 #if FD_SIM_DEMO
-    return FD_SIM_UTC_BASE + (fd_unix_t)(esp_timer_get_time() / 1000000);
+    return FD_SIM_UTC_BASE +
+           (fd_unix_t)(esp_timer_get_time() / 1000000);
 #else
-    return -1;
+    return sync_time_now();
 #endif
 }
 
@@ -92,8 +99,9 @@ static void emit(const event_t *out)
     if (arb_handle_event(&s_arb, out, &cmd)) post_ui_cmd(&cmd);
 }
 
-/* Єдина точка прийому розкладу: C/D викличуть її з Sync Task. Після нового
- * розкладу арбітр синхронізує список DUE-задач. */
+/* Єдина точка застосування розкладу в Logic Task.
+ * У C7 Sync Task передаватиме розклад через міжзадачну чергу.
+ * Після застосування арбітр синхронізує список DUE-задач. */
 __attribute__((unused))
 static fd_err_t apply_schedule(const schedule_t *s)
 {
@@ -192,6 +200,7 @@ static void logic_task(void *arg)
     }
 #endif
 
+    atomic_store(&s_logic_ready, true);
     uint32_t last_tick_ms = now_ms();
     for (;;) {
         uint32_t elapsed = now_ms() - last_tick_ms;
@@ -369,14 +378,40 @@ static void ui_task(void *arg)
 }
 
 /* ------------------------------------------------------------------ */
-/* Sync Task (заглушка до роботи D)                                    */
+/* Sync Task: Wi-Fi та SNTP (C6), MQTT заплановано в C7. */
 /* ------------------------------------------------------------------ */
 
 static void sync_task(void *arg)
 {
     (void)arg;
-    for (;;) {
+
+    while (!atomic_load(&s_logic_ready)) {
         app_heartbeat(FD_HB_SYNC);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+
+    app_heartbeat(FD_HB_SYNC);
+
+    esp_err_t wifi_err = sync_wifi_init();
+
+    if (wifi_err != ESP_OK) {
+        ESP_LOGW(TAG, "Wi-Fi unavailable: %s",
+                 esp_err_to_name(wifi_err));
+    }
+
+    esp_err_t time_err = sync_time_init();
+
+    if (time_err != ESP_OK) {
+        ESP_LOGW(TAG, "Time init failed: %s",
+                 esp_err_to_name(time_err));
+    }
+
+    for (;;) {
+        sync_wifi_poll();
+        sync_time_poll();
+
+        app_heartbeat(FD_HB_SYNC);
+
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 }
@@ -430,6 +465,8 @@ static bool spawn(TaskFunction_t fn, const char *name, uint32_t stack_bytes,
 
 fd_err_t app_tasks_start(void)
 {
+
+
     fd_err_t err = event_bus_init();
     if (err != FD_OK) return err;
 
