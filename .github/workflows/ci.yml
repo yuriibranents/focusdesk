@@ -7,9 +7,13 @@ on:
 jobs:
   host-tests:
     runs-on: ubuntu-latest
+    container: espressif/idf:v5.4
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S test/host -B build-host
+      - run: |
+          test -f /opt/esp/idf/components/json/cJSON/cJSON.c
+          test -f /opt/esp/idf/components/json/cJSON/cJSON.h
+          cmake -S test/host -B build-host -DCJSON_DIR=/opt/esp/idf/components/json/cJSON
       - run: cmake --build build-host
       - run: ctest --test-dir build-host --output-on-failure
 
