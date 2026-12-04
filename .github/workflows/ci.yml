@@ -7,19 +7,26 @@ on:
 jobs:
   host-tests:
     runs-on: ubuntu-latest
+    container: espressif/idf:v5.4
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S test/host -B build-host
-      - run: cmake --build build-host
-      - run: ctest --test-dir build-host --output-on-failure
+      - shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          test -f /opt/esp/idf/components/json/cJSON/cJSON.c
+          test -f /opt/esp/idf/components/json/cJSON/cJSON.h
+          cmake -S test/host -B build-host -DCJSON_DIR=/opt/esp/idf/components/json/cJSON
+          cmake --build build-host
+          ctest --test-dir build-host --output-on-failure
 
   firmware-build:
     runs-on: ubuntu-latest
     container: espressif/idf:v5.4
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          . $IDF_PATH/export.sh
+      - shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
           idf.py set-target esp32s3
           idf.py build
 
