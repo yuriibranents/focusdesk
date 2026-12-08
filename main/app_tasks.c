@@ -4,6 +4,8 @@
 #include <stdatomic.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -23,6 +25,7 @@
 #include "sync_wifi.h"
 #include "sync_time.h"
 #include "sync_mqtt.h"
+#include "ui_core.h"
 
 static const char *TAG = "app";
 
@@ -44,6 +47,18 @@ static task_scheduler_t s_ts;
 static arbiter_t        s_arb;
 static fd_saver_t       s_saver;
 static atomic_bool s_logic_ready = false;
+
+/* C5: знімок списку цілей для UI Task. Цілі живуть у s_ts (власність Logic Task),
+ * тому UI читає копію під м'ютексом; ver росте при кожному оновленні. */
+static struct {
+    SemaphoreHandle_t mtx;
+    goal_t   goals[FD_MAX_GOALS];
+    uint8_t  count;
+    uint32_t ver;
+} s_goalsnap;
+static QueueHandle_t s_q_btn;       /* кнопки -> UI Task (uint8_t = ui_input_t) */
+
+#define UI_STACK_BYTES 4096
 
 /* Logic Task також зберігає стан у NVS. */
 #define LOGIC_STACK_BYTES 6144
@@ -87,6 +102,21 @@ static void post_simple(event_type_t type, int32_t value)
 static void post_ui_cmd(const ui_cmd_t *cmd)
 {
     (void)event_bus_post_ui(cmd, 0);
+}
+
+/* Logic Task: покласти актуальні цілі в знімок для UI. */
+static void publish_goals(void)
+{
+    const schedule_t *cur = ts_schedule(&s_ts);
+
+    if (!s_goalsnap.mtx ||
+        xSemaphoreTake(s_goalsnap.mtx, pdMS_TO_TICKS(50)) != pdTRUE) {
+        return;
+    }
+    s_goalsnap.count = cur->goal_count;
+    memcpy(s_goalsnap.goals, cur->goals, sizeof s_goalsnap.goals);
+    s_goalsnap.ver++;
+    xSemaphoreGive(s_goalsnap.mtx);
 }
 
 /* Вихідна подія автомата: лог і команда для UI від арбітра. */
@@ -136,6 +166,7 @@ static fd_err_t apply_schedule(const schedule_t *s)
             post_ui_cmd(&cmd);
         }
 
+        publish_goals();
         emit(&ev);
     }
 
@@ -271,6 +302,24 @@ static void handle_input(
     );
 
     sm_handle_event(sm, in);
+
+    /* C5: UI просить старт цілі за id (EVT_FOCUS_START.id != 0): спершу вибираємо
+     * ціль у focus_session, далі звичайна обробка. id == 0 — старт готової цілі. */
+    if (in->type == EVT_FOCUS_START && in->id != 0) {
+        const schedule_t *cur = ts_schedule(&s_ts);
+        bool found = false;
+
+        for (uint8_t i = 0; i < cur->goal_count; i++) {
+            if (cur->goals[i].id == in->id) {
+                found = fs_select_goal(fs, &cur->goals[i]);
+                break;
+            }
+        }
+        if (!found) {
+            ESP_LOGW(TAG, "focus start: goal id=%u not found or session busy",
+                     (unsigned)in->id);
+        }
+    }
 
     if (fs_handle_event(fs, in, &out)) {
         emit(&out);
@@ -414,6 +463,8 @@ static void logic_task(void *arg)
                 )) {
                 post_ui_cmd(&cmd);
             }
+
+            publish_goals();
         }
     } else {
         ESP_LOGE(
@@ -432,14 +483,21 @@ static void logic_task(void *arg)
 #if FD_SIM_DEMO
     /* Демо-розклад: задача через 30 с після старту.
      * Лише якщо після відновлення розкладу ще нема. */
-    if (ts_schedule_version(&s_ts) == 0) {
+    if (ts_schedule_version(&s_ts) < 2) {
         static schedule_t demo;
 
         memset(&demo, 0, sizeof(demo));
 
-        demo.schedule_version = 1;
+        demo.schedule_version = 2;
+        demo.goal_count = 2;
+        demo.goals[0].id = 1;
+        strncpy(demo.goals[0].title, "Demo focus", FD_TEXT_MAX - 1);
+        demo.goals[0].minutes = 2;
+        demo.goals[1].id = 2;
+        strncpy(demo.goals[1].title, "Second goal", FD_TEXT_MAX - 1);
+        demo.goals[1].minutes = 25;
         demo.task_count = 1;
-        demo.tasks[0].id = 1;
+        demo.tasks[0].id = 2;
         demo.tasks[0].time_utc = FD_SIM_UTC_BASE + 30;
 
         strncpy(
@@ -768,6 +826,11 @@ static void demo_task(void *arg)
             }
         }
 
+        /* Кнопки UI до появи справжніх (C4): на 6-й с відкрити список цілей,
+         * на 8-й вибрати першу ціль (старт сесії). */
+        if (sec == 6) (void)app_ui_input(2);    /* SELECT */
+        if (sec == 8) (void)app_ui_input(2);    /* SELECT */
+
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
@@ -778,24 +841,85 @@ static void demo_task(void *arg)
 /* UI Task                                                            */
 /* ------------------------------------------------------------------ */
 
+/* Поки немає драйверів A (дисплей C1, кільце C3, звук C4), «залізо» — лог:
+ * екран малюється рамкою в консолі. Заміна на справжнє: заповнити ui_hw_t
+ * своїми display/ring/sound і передати в ui_ctrl_init замість ui_hw_log_init. */
+static const char *TAG_UI = "ui";
+static ui_hw_t     s_ui_hw;
+static ui_hw_log_t s_ui_hwlog;
+static ui_ctrl_t   s_ui;
+
+static void ui_log_sink(void *ctx, const char *line)
+{
+    (void)ctx;
+    ESP_LOGI(TAG_UI, "%s", line);
+}
+
+/* Для драйвера кнопок (C4): input = ui_input_t (1 NEXT, 2 SELECT, 3 LONG).
+ * Можна викликати з будь-якої задачі. */
+fd_err_t app_ui_input(uint8_t input)
+{
+    if (!s_q_btn) return FD_ERR_STATE;
+    return xQueueSend(s_q_btn, &input, 0) == pdTRUE ? FD_OK : FD_ERR_QUEUE_FULL;
+}
+
+static int16_t clock_minutes(void)
+{
+    fd_unix_t u = utc_now();
+
+    /* TODO: місцевий час = UTC + tz_offset з розкладу; поки показуємо UTC. */
+    return u < 0 ? (int16_t)-1 : (int16_t)((u / 60) % 1440);
+}
+
 static void ui_task(void *arg)
 {
     (void)arg;
+    ui_hw_log_init(&s_ui_hw, &s_ui_hwlog, ui_log_sink, NULL);
+    ui_ctrl_init(&s_ui, &s_ui_hw);
+
+    uint32_t goals_ver = 0;
+    uint32_t last_tick_ms = now_ms();
 
     for (;;) {
         ui_cmd_t cmd;
 
-        if (event_bus_receive_ui(&cmd, 500) == FD_OK) {
-            ESP_LOGI(
-                TAG,
-                "ui cmd: screen=%d ring=%d sound=%d value=%d",
-                (int)cmd.screen,
-                (int)cmd.ring_mode,
-                (int)cmd.sound,
-                (int)cmd.value
-            );
+        if (event_bus_receive_ui(&cmd, 100) == FD_OK) {
+            ESP_LOGI(TAG_UI, "cmd: screen=%d ring=%d sound=%d value=%d",
+                     (int)cmd.screen, (int)cmd.ring_mode,
+                     (int)cmd.sound, (int)cmd.value);
+            ui_ctrl_command(&s_ui, &cmd);
         }
 
+        uint8_t b;
+
+        while (s_q_btn && xQueueReceive(s_q_btn, &b, 0) == pdTRUE) {
+            event_t ev;
+
+            if (ui_ctrl_input(&s_ui, (ui_input_t)b, &ev)) {
+                ESP_LOGI(TAG_UI, "button -> event type=%d id=%u",
+                         (int)ev.type, (unsigned)ev.id);
+                post_event(&ev);
+            }
+        }
+
+        if (s_goalsnap.mtx && xSemaphoreTake(s_goalsnap.mtx, 0) == pdTRUE) {
+            if (s_goalsnap.ver != goals_ver) {
+                goals_ver = s_goalsnap.ver;
+                ui_ctrl_set_goals(&s_ui, s_goalsnap.goals, s_goalsnap.count);
+            }
+            xSemaphoreGive(s_goalsnap.mtx);
+        }
+
+        uint32_t elapsed = now_ms() - last_tick_ms;
+
+        if (elapsed >= 1000u) {
+            uint32_t dt_s = elapsed / 1000u;
+
+            last_tick_ms += dt_s * 1000u;
+            ui_ctrl_tick(&s_ui, dt_s, clock_minutes());
+        }
+
+        ui_ctrl_render(&s_ui);
         app_heartbeat(FD_HB_UI);
     }
 }
@@ -957,6 +1081,12 @@ fd_err_t app_tasks_start(void)
         return err;
     }
 
+    s_goalsnap.mtx = xSemaphoreCreateMutex();
+    s_q_btn = xQueueCreate(8, sizeof(uint8_t));
+    if (!s_goalsnap.mtx || !s_q_btn) {
+        return FD_ERR_NO_MEM;
+    }
+
     s_cfg = fd_config_default();
 
     fd_hb_init(
@@ -976,7 +1106,7 @@ fd_err_t app_tasks_start(void)
         spawn(
             ui_task,
             "ui",
-            FD_STACK_UI,
+            UI_STACK_BYTES,
             FD_PRIO_UI,
             FD_CORE_APP
         ) &&

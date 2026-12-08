@@ -14,4 +14,5 @@ idf_component_register(
         presence
         storage
         sync
+        ui
 )
