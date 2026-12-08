@@ -182,17 +182,22 @@ int main(int argc, char **argv)
 
     ui_ctrl_tick(&ui, 0, 9 * 60 + 5);
     put("# FocusDesk: усі екрани (ui_demo)\n");
-    show("старт: IDLE");
+    show("старт: екран таймера");
 
     for (t_s = 0; t_s < 110; ) {
         switch (t_s) {
-        case 2:  press(UI_IN_SELECT, "SELECT (відкрити список)"); break;
-        case 3:  press(UI_IN_NEXT,   "NEXT"); break;
-        case 4:  press(UI_IN_NEXT,   "NEXT (по колу, знову перша)"); break;
-        case 5:  press(UI_IN_SELECT, "SELECT (старт «Курсова», 1 хв)"); break;
-        case 20: post(EVT_PRESENCE_LOST, 0); force = true; break;
-        case 26: post(EVT_PRESENCE_BACK, 0); force = true; break;
-        case 42: press(UI_IN_SELECT, "SELECT (задачу «бачу»)"); break;
+        case 2:  press(UI_IN_SELECT, "енкодер: відкрити список"); break;
+        case 3:  press(UI_IN_NEXT,   "обертання: наступна ціль"); break;
+        case 4:  press(UI_IN_SELECT, "енкодер: підтвердити «Лабораторна» (без старту)"); break;
+        case 6:  press(UI_IN_SELECT, "енкодер: відкрити список"); break;
+        case 7:  press(UI_IN_NEXT,   "обертання: по колу, знову «Курсова»"); break;
+        case 8:  press(UI_IN_SELECT, "енкодер: підтвердити «Курсова» (без старту)"); break;
+        case 10: press(UI_IN_ACTION, "окрема кнопка: старт «Курсова», 1 хв"); break;
+        case 15: press(UI_IN_ACTION, "окрема кнопка: пауза"); break;
+        case 19: press(UI_IN_ACTION, "окрема кнопка: далі"); break;
+        case 22: post(EVT_PRESENCE_LOST, 0); force = true; break;
+        case 28: post(EVT_PRESENCE_BACK, 0); force = true; break;
+        case 42: press(UI_IN_SELECT, "енкодер, коротко: задача «бачу»"); break;
         case 85: arb_event(EVT_BREAK_DUE);     break;
         case 92: arb_event(EVT_ABSENCE_ALERT); break;
         case 96: post(EVT_PRESENCE_BACK, 0); force = true; break;

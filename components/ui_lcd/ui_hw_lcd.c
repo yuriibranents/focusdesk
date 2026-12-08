@@ -18,9 +18,12 @@ static struct {
     bool         valid[DISP_ROWS];
 } s_cache;
 
+static bool s_written[DISP_ROWS];   /* які рядки екран виводив у поточному кадрі */
+
 static void lcd_begin(void *ctx)
 {
     (void)ctx;
+    memset(s_written, 0, sizeof s_written);
 }
 
 static const char *skip_spaces(const char *s)
@@ -33,6 +36,7 @@ static void lcd_line(void *ctx, uint8_t row, const char *utf8, disp_style_t styl
 {
     (void)ctx;
     if (row >= DISP_ROWS || !utf8) return;
+    s_written[row] = true;
     if (s_cache.valid[row] && s_cache.style[row] == style &&
         strcmp(s_cache.text[row], utf8) == 0)
         return;
@@ -63,6 +67,12 @@ static void lcd_line(void *ctx, uint8_t row, const char *utf8, disp_style_t styl
 static void lcd_end(void *ctx)
 {
     (void)ctx;
+    /* Рядки, яких екран цього разу не виводив, мають бути порожніми
+     * (інакше лишається текст попереднього екрана). */
+    for (uint8_t row = 0; row < DISP_ROWS; row++) {
+        if (s_written[row]) continue;
+        lcd_line(NULL, row, "", DISP_STYLE_NORMAL);
+    }
 }
 
 bool ui_hw_lcd_init(ui_hw_t *hw)

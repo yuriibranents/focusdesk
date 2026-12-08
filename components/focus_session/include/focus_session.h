@@ -18,9 +18,13 @@
  *   PAUSED    --EVT_PRESENCE_BACK-->     RUNNING   (подія RESUME)
  *   PAUSED    --відсутність 10 хв-->     SUSPENDED (подія SUSPENDED)
  *   SUSPENDED --EVT_FOCUS_START-->       RUNNING   (подія RESUME)
+ *   RUNNING   --EVT_FOCUS_START-->       PAUSED    (ручна пауза, подія PAUSE)
+ *   PAUSED    --EVT_FOCUS_START-->       RUNNING   (подія RESUME; і з ручної, і з автопаузи)
  *   DONE      --наступний тік-->         IDLE
  *   будь-який --fs_cancel-->             IDLE      (без події)
  *
+ * Ручна пауза (кнопка під час відліку): присутність її не знімає і не рахується
+ * як відсутність, відновлення лише кнопкою. Автопауза радаром працює як раніше.
  * EVT_FOCUS_START у вхідних подіях надсилає UI Task при натисканні кнопки.
  * Натискання кнопки вважається поверненням людини, тому з SUSPENDED
  * достатньо кнопки, окремий PRESENCE_BACK не потрібен.
@@ -61,6 +65,7 @@ typedef struct {
     uint32_t   remaining_s;   /* залишок, секунди */
     uint32_t   paused_s;      /* час без людини за сесію (PAUSED + SUSPENDED) */
     uint32_t   away_s;        /* відсутність від останнього PRESENCE_LOST */
+    bool       manual_pause;  /* пауза з кнопки: не знімається поверненням людини */
 } focus_session_t;
 
 /* cfg == NULL → значення за замовчуванням (fd_config_default). */

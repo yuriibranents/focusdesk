@@ -42,6 +42,7 @@ typedef struct {
     const goal_t *goals;        /* список цілей для SCREEN_GOAL_LIST */
     uint8_t       goal_count;
     uint8_t       selected;     /* вибрана ціль у списку */
+    uint8_t       chosen;       /* підтверджена ціль: її показує екран таймера */
     int16_t       clock_min;    /* хвилин від півночі, -1 = час невідомий */
 } screen_view_t;
 

@@ -86,17 +86,25 @@ static void test_screens(void)
     goal_t goals[2] = { {1, "Курсова", 25}, {2, "Лекція з фізики", 50} };
     ui_cmd_t c;
 
+    /* екран таймера до старту: назва цілі й тривалість у хвилинах */
     setup();
     ui_ctrl_set_goals(&u, goals, 2);
-    ui_ctrl_tick(&u, 1, 9 * 60 + 5);
     CHECK(ui_ctrl_render(&u));
-    CHECK(has("FocusDesk") && has("09:05") && has("список цілей"));
+    CHECK(has("Курсова") && has("25:00") && has("25 хв") && has("OK: цілі") && has("КН: старт"));
+    CHECK(frame_widths_ok());
+
+    /* підтверджена ціль: друга */
+    setup();
+    ui_ctrl_set_goals(&u, goals, 2);
+    u.chosen = 1;
+    ui_ctrl_render(&u);
+    CHECK(has("Лекція з фізики") && has("50:00") && has("50 хв") && !has("Курсова"));
     CHECK(frame_widths_ok());
 
     setup();
     ui_ctrl_tick(&u, 1, -1);
     ui_ctrl_render(&u);
-    CHECK(has("--:--") && has("Цілей немає"));
+    CHECK(has("FocusDesk") && has("--:--") && has("Цілей немає"));
     CHECK(frame_widths_ok());
 
     setup();
@@ -165,80 +173,129 @@ static void test_input(void)
     event_t ev;
     ui_cmd_t c;
 
-    /* IDLE без цілей: кнопки нічого не роблять */
+    /* таймер без цілей: кнопки нічого не роблять */
     setup();
     CHECK(!ui_ctrl_input(&u, UI_IN_SELECT, &ev));
+    CHECK(!ui_ctrl_input(&u, UI_IN_ACTION, &ev));
     CHECK(ui_ctrl_screen(&u) == SCREEN_IDLE);
 
-    /* IDLE з цілями: відкриває список; вибір -> FOCUS_START з id */
+    /* таймер: обертання й довге нічого не роблять, енкодер відкриває список */
     setup();
     ui_ctrl_set_goals(&u, goals, 3);
-    CHECK(!ui_ctrl_input(&u, UI_IN_LONG, &ev));
-    CHECK(ui_ctrl_screen(&u) == SCREEN_IDLE);
+    CHECK(u.chosen == 0);
+    CHECK(!ui_ctrl_input(&u, UI_IN_NEXT, &ev) && ui_ctrl_screen(&u) == SCREEN_IDLE);
+    CHECK(!ui_ctrl_input(&u, UI_IN_LONG, &ev) && ui_ctrl_screen(&u) == SCREEN_IDLE);
     CHECK(!ui_ctrl_input(&u, UI_IN_SELECT, &ev));
     CHECK(ui_ctrl_screen(&u) == SCREEN_GOAL_LIST && u.selected == 0);
+
+    /* у списку: обертання рухає вибір по колу, окрема кнопка й довге ігноруються */
     CHECK(!ui_ctrl_input(&u, UI_IN_NEXT, &ev) && u.selected == 1);
     CHECK(!ui_ctrl_input(&u, UI_IN_NEXT, &ev) && u.selected == 2);
     CHECK(!ui_ctrl_input(&u, UI_IN_NEXT, &ev) && u.selected == 0);      /* по колу */
+    CHECK(!ui_ctrl_input(&u, UI_IN_ACTION, &ev) && ui_ctrl_screen(&u) == SCREEN_GOAL_LIST);
+    CHECK(!ui_ctrl_input(&u, UI_IN_LONG, &ev) && ui_ctrl_screen(&u) == SCREEN_GOAL_LIST);
+
+    /* підтвердження: назад на таймер, події немає (автозапуску нема), ціль змінилась */
     ui_ctrl_input(&u, UI_IN_NEXT, &ev);
-    CHECK(ui_ctrl_input(&u, UI_IN_SELECT, &ev));
+    CHECK(!ui_ctrl_input(&u, UI_IN_SELECT, &ev));
+    CHECK(ui_ctrl_screen(&u) == SCREEN_IDLE && u.chosen == 1);
+    g_buf[0] = '\0';
+    ui_ctrl_render(&u);
+    CHECK(has("Лекція") && has("50:00") && has("50 хв"));
+
+    /* окрема кнопка на таймері: старт підтвердженої цілі */
+    CHECK(ui_ctrl_input(&u, UI_IN_ACTION, &ev));
     CHECK(ev.type == EVT_FOCUS_START && ev.id == 8 && ev.value == 50);
     CHECK(strcmp(ev.text, "Лекція") == 0);
-    CHECK(ui_ctrl_screen(&u) == SCREEN_IDLE);                           /* список закрито */
+    CHECK(!ui_ctrl_input(&u, UI_IN_ACTION, NULL));
 
-    /* LONG виходить зі списку */
-    ui_ctrl_input(&u, UI_IN_NEXT, &ev);
-    CHECK(ui_ctrl_screen(&u) == SCREEN_GOAL_LIST);
-    CHECK(!ui_ctrl_input(&u, UI_IN_LONG, &ev));
-    CHECK(ui_ctrl_screen(&u) == SCREEN_IDLE);
+    /* повторне відкриття списку починається з підтвердженої цілі */
+    ui_ctrl_input(&u, UI_IN_SELECT, &ev);
+    CHECK(u.selected == 1);
 
-    /* таймаут списку */
+    /* таймаут списку: без підтвердження ціль не змінюється */
     ui_ctrl_input(&u, UI_IN_NEXT, &ev);
+    CHECK(u.selected == 2);
     ui_ctrl_tick(&u, UI_LIST_TIMEOUT_S - 1, 0);
     CHECK(ui_ctrl_screen(&u) == SCREEN_GOAL_LIST);
     ui_ctrl_tick(&u, 1, 0);
-    CHECK(ui_ctrl_screen(&u) == SCREEN_IDLE);
+    CHECK(ui_ctrl_screen(&u) == SCREEN_IDLE && u.chosen == 1 && u.selected == 1);
 
-    /* кнопка скидає таймер */
-    ui_ctrl_input(&u, UI_IN_NEXT, &ev);
+    /* натискання скидає таймер списку */
+    ui_ctrl_input(&u, UI_IN_SELECT, &ev);
     ui_ctrl_tick(&u, 10, 0);
     ui_ctrl_input(&u, UI_IN_NEXT, &ev);
     ui_ctrl_tick(&u, 10, 0);
     CHECK(ui_ctrl_screen(&u) == SCREEN_GOAL_LIST);
 
-    /* команда арбітра не-IDLE закриває список */
+    /* команда арбітра не-IDLE закриває список без зміни вибору */
     c = mk(SCREEN_BREAK, "Час на перерву", 0);
     ui_ctrl_command(&u, &c);
-    CHECK(ui_ctrl_screen(&u) == SCREEN_BREAK);
+    CHECK(ui_ctrl_screen(&u) == SCREEN_BREAK && u.selected == u.chosen);
     CHECK(!ui_ctrl_input(&u, UI_IN_SELECT, &ev));                        /* BREAK: кнопки не діють */
+    CHECK(!ui_ctrl_input(&u, UI_IN_ACTION, &ev));
     CHECK(!ui_ctrl_input(&u, UI_IN_LONG, &ev));
 
     /* IDLE-команда від арбітра не закриває відкритий список */
     c = mk(SCREEN_IDLE, "", 0);
     ui_ctrl_command(&u, &c);
-    ui_ctrl_input(&u, UI_IN_NEXT, &ev);
+    ui_ctrl_input(&u, UI_IN_SELECT, &ev);
     CHECK(ui_ctrl_screen(&u) == SCREEN_GOAL_LIST);
     ui_ctrl_command(&u, &c);
     CHECK(ui_ctrl_screen(&u) == SCREEN_GOAL_LIST);
 
-    /* TASK: SELECT = «бачу», LONG = «виконано», id = 0 */
+    /* FOCUS і пауза: окрема кнопка = пауза/далі (id 0), решта ігнорується */
+    ui_screen_t run[] = { SCREEN_FOCUS, SCREEN_FOCUS_PAUSED };
+    for (size_t i = 0; i < sizeof run / sizeof run[0]; i++) {
+        c = mk(run[i], "x", 5);
+        ui_ctrl_command(&u, &c);
+        CHECK(ui_ctrl_input(&u, UI_IN_ACTION, &ev));
+        CHECK(ev.type == EVT_FOCUS_START && ev.id == 0);
+        CHECK(!ui_ctrl_input(&u, UI_IN_ACTION, NULL));
+        CHECK(!ui_ctrl_input(&u, UI_IN_SELECT, &ev));
+        CHECK(!ui_ctrl_input(&u, UI_IN_LONG, &ev));
+        CHECK(!ui_ctrl_input(&u, UI_IN_NEXT, &ev));
+    }
+
+    /* TASK: коротке (енкодер або кнопка) = «бачу», утримання = «виконано», id = 0 */
     c = mk(SCREEN_TASK, "Здати звіт", 1);
     ui_ctrl_command(&u, &c);
     CHECK(ui_ctrl_input(&u, UI_IN_SELECT, &ev) && ev.type == EVT_TASK_SEEN && ev.id == 0);
+    CHECK(ui_ctrl_input(&u, UI_IN_ACTION, &ev) && ev.type == EVT_TASK_SEEN && ev.id == 0);
     CHECK(ui_ctrl_input(&u, UI_IN_LONG, &ev) && ev.type == EVT_TASK_DONE && ev.id == 0);
     CHECK(!ui_ctrl_input(&u, UI_IN_NEXT, &ev));
     CHECK(!ui_ctrl_input(&u, UI_IN_NONE, &ev));
     CHECK(!ui_ctrl_input(&u, UI_IN_SELECT, NULL));
 
-    /* FOCUS/ABSENCE/ERROR: кнопки ігноруються */
-    ui_screen_t ignored[] = { SCREEN_FOCUS, SCREEN_FOCUS_PAUSED, SCREEN_ABSENCE_ALERT, SCREEN_ERROR };
+    /* ABSENCE/ERROR: кнопки ігноруються */
+    ui_screen_t ignored[] = { SCREEN_ABSENCE_ALERT, SCREEN_ERROR };
     for (size_t i = 0; i < sizeof ignored / sizeof ignored[0]; i++) {
         c = mk(ignored[i], "x", 5);
         ui_ctrl_command(&u, &c);
         CHECK(!ui_ctrl_input(&u, UI_IN_SELECT, &ev));
+        CHECK(!ui_ctrl_input(&u, UI_IN_ACTION, &ev));
         CHECK(!ui_ctrl_input(&u, UI_IN_LONG, &ev));
         CHECK(!ui_ctrl_input(&u, UI_IN_NEXT, &ev));
     }
+}
+
+/* Оновлення розкладу не збиває підтверджену ціль (за id). */
+static void test_chosen_survives_schedule(void)
+{
+    goal_t a[3] = { {7, "A", 25}, {8, "B", 50}, {9, "C", 90} };
+    goal_t b[3] = { {9, "C", 90}, {8, "B", 50}, {10, "D", 5} };
+    goal_t c2[1] = { {10, "D", 5} };
+    event_t ev;
+    setup();
+    ui_ctrl_set_goals(&u, a, 3);
+    ui_ctrl_input(&u, UI_IN_SELECT, &ev);
+    ui_ctrl_input(&u, UI_IN_NEXT, &ev);
+    ui_ctrl_input(&u, UI_IN_SELECT, &ev);                /* підтверджено B */
+    CHECK(u.goals[u.chosen].id == 8);
+    ui_ctrl_set_goals(&u, b, 3);                         /* порядок змінився */
+    CHECK(u.goals[u.chosen].id == 8 && u.selected == u.chosen);
+    ui_ctrl_set_goals(&u, c2, 1);                        /* підтверджена ціль зникла */
+    CHECK(u.chosen == 0 && u.goals[u.chosen].id == 10);
 }
 
 static void test_goal_window(void)
@@ -252,7 +309,7 @@ static void test_goal_window(void)
     }
     setup();
     ui_ctrl_set_goals(&u, goals, FD_MAX_GOALS);
-    ui_ctrl_input(&u, UI_IN_NEXT, &ev);                 /* відкрити */
+    ui_ctrl_input(&u, UI_IN_SELECT, &ev);               /* відкрити */
     for (int i = 0; i < 5; i++) ui_ctrl_input(&u, UI_IN_NEXT, &ev);
     CHECK(u.selected == 5);
     g_buf[0] = '\0';
@@ -339,6 +396,7 @@ int main(void)
     test_utf8();
     test_screens();
     test_input();
+    test_chosen_survives_schedule();
     test_goal_window();
     test_ring_sound();
     test_clock_redraw();
