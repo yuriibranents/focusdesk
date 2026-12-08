@@ -24,4 +24,4 @@ __pycache__/
 !.vscode/extensions.json
 .idea/
 *.log
-tools/out/
+tools/out/desktop.ini
