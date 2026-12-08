@@ -164,3 +164,14 @@ else()
   message(WARNING
     "cJSON not found: sync_protocol tests disabled")
 endif()
+
+add_executable(test_input_decode
+  test_input_decode.c
+  ../../components/input/input_decode.c
+  ../../components/buzzer/buzzer_patterns.c)
+target_include_directories(test_input_decode PRIVATE
+  fake
+  ../../components/focusdesk_common/include
+  ../../components/input/include
+  ../../components/buzzer/include)
+add_test(NAME input_decode COMMAND test_input_decode)

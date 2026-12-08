@@ -88,15 +88,18 @@ static void put_bar(const display_ops_t *d, uint8_t row, uint8_t pct)
 
 static void r_idle(const display_ops_t *d, const screen_view_t *v)
 {
-    put(d, 0, DISP_STYLE_NORMAL, true, "FocusDesk");
-    if (v && v->clock_min >= 0)
-        put(d, 1, DISP_STYLE_BIG, true, "%02d:%02d", v->clock_min / 60, v->clock_min % 60);
-    else
+    /* Екран таймера до старту: назва підтвердженої цілі й тривалість у хвилинах. */
+    if (v && v->goal_count > 0) {
+        const goal_t *g = &v->goals[v->chosen < v->goal_count ? v->chosen : 0];
+        put(d, 0, DISP_STYLE_NORMAL, true, "%s", g->title);
+        put(d, 1, DISP_STYLE_BIG, true, "%02u:00", (unsigned)g->minutes);
+        put(d, 2, DISP_STYLE_NORMAL, true, "%u хв", (unsigned)g->minutes);
+        put(d, 3, DISP_STYLE_NORMAL, true, "OK: цілі  КН: старт");
+    } else {
+        put(d, 0, DISP_STYLE_NORMAL, true, "FocusDesk");
         put(d, 1, DISP_STYLE_BIG, true, "--:--");
-    if (v && v->goal_count > 0)
-        put(d, 3, DISP_STYLE_NORMAL, true, "OK: список цілей");
-    else
         put(d, 3, DISP_STYLE_NORMAL, true, "Цілей немає");
+    }
 }
 
 static void r_goals(const display_ops_t *d, const screen_view_t *v)
@@ -137,7 +140,7 @@ static void r_paused(const display_ops_t *d, const ui_cmd_t *c)
     put(d, 0, DISP_STYLE_NORMAL, true, "%s", c->text);
     put_time(d, 1, c->value);
     put(d, 2, DISP_STYLE_INVERT, true, "Пауза");
-    put(d, 3, DISP_STYLE_NORMAL, true, "Тебе немає за столом");
+    put(d, 3, DISP_STYLE_NORMAL, true, "КН: далі");
 }
 
 static void r_break(const display_ops_t *d, const ui_cmd_t *c)

@@ -42,6 +42,7 @@ bool fs_select_goal(focus_session_t *fs, const goal_t *goal)
     fs->remaining_s = fs->total_s;
     fs->paused_s    = 0;
     fs->away_s      = 0;
+    fs->manual_pause = false;
     fs->state       = FS_READY;
     return true;
 }
@@ -51,6 +52,7 @@ bool fs_cancel(focus_session_t *fs)
     if (!fs || fs->state == FS_IDLE) return false;
     memset(&fs->goal, 0, sizeof(fs->goal));
     fs->total_s = fs->remaining_s = fs->paused_s = fs->away_s = 0;
+    fs->manual_pause = false;
     fs->state = FS_IDLE;
     return true;
 }
@@ -67,9 +69,18 @@ bool fs_handle_event(focus_session_t *fs, const event_t *in, event_t *out)
                        (int32_t)(fs->total_s / 60u));
             return true;
         }
-        if (fs->state == FS_SUSPENDED) {
-            fs->state  = FS_RUNNING;
-            fs->away_s = 0;
+        if (fs->state == FS_RUNNING) {                 /* кнопка: ручна пауза */
+            fs->state        = FS_PAUSED;
+            fs->manual_pause = true;
+            fs->away_s       = 0;
+            make_event(out, fs, EVT_FOCUS_PAUSE, in->ts_us,
+                       (int32_t)fs->remaining_s);
+            return true;
+        }
+        if (fs->state == FS_PAUSED || fs->state == FS_SUSPENDED) {   /* кнопка: далі */
+            fs->state        = FS_RUNNING;
+            fs->manual_pause = false;
+            fs->away_s       = 0;
             make_event(out, fs, EVT_FOCUS_RESUME, in->ts_us,
                        (int32_t)fs->remaining_s);
             return true;
@@ -87,7 +98,7 @@ bool fs_handle_event(focus_session_t *fs, const event_t *in, event_t *out)
         break;
 
     case EVT_PRESENCE_BACK:
-        if (fs->state == FS_PAUSED) {
+        if (fs->state == FS_PAUSED && !fs->manual_pause) {
             fs->state  = FS_RUNNING;
             fs->away_s = 0;
             make_event(out, fs, EVT_FOCUS_RESUME, in->ts_us,
@@ -122,6 +133,7 @@ bool fs_tick(focus_session_t *fs, uint32_t dt_s, fd_time_us_t now_us,
         break;
 
     case FS_PAUSED:
+        if (fs->manual_pause) break;       /* ручна пауза: не відсутність, не призупинення */
         fs->paused_s += dt_s;
         fs->away_s   += dt_s;
         if (fs->away_s >= suspend_s) {

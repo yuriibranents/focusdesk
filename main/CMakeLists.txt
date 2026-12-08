@@ -16,4 +16,6 @@ idf_component_register(
         sync
         ui
         ui_lcd
+        input
+        buzzer
 )

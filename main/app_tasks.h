@@ -40,7 +40,7 @@ extern "C" {
 /* Створює черги й усі задачі. Викликається один раз з app_main. */
 fd_err_t app_tasks_start(void);
 
-/* Кнопка для UI Task (C4/A): input = 1 NEXT, 2 SELECT, 3 LONG (ui_input_t).
+/* Кнопка для UI Task (C4): input = 1 NEXT, 2 SELECT, 3 LONG, 4 ACTION (ui_input_t).
  * Безпечно викликати з будь-якої задачі. */
 fd_err_t app_ui_input(uint8_t input);
 

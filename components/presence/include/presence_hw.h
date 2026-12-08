@@ -24,7 +24,7 @@ extern "C" {
 
 /* Скільки метрів від радара вважається «людина за столом» (см). */
 #ifndef PRESENCE_MAX_DIST_CM
-#define PRESENCE_MAX_DIST_CM 150
+#define PRESENCE_MAX_DIST_CM 50
 #endif
 
 /* Запустити UART. rx_pin/tx_pin: номери GPIO ESP32 (rx — куди йде TX радара). */

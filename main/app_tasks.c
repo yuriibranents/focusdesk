@@ -27,6 +27,8 @@
 #include "sync_mqtt.h"
 #include "ui_core.h"
 #include "ui_hw_lcd.h"
+#include "input.h"
+#include "buzzer.h"
 
 static const char *TAG = "app";
 
@@ -38,6 +40,12 @@ static const char *TAG = "app";
 
 #ifndef FD_SIM_DEMO
 #define FD_SIM_DEMO 0
+#endif
+
+/* FD_SIM_AUTOBTN: 1 = у демо кнопки «бачу»/«готово» натискаються самі (100-а й 110-а с).
+ * 0 (за замовчуванням) = демо лише дає розклад, кнопки справжні (енкодер). */
+#ifndef FD_SIM_AUTOBTN
+#define FD_SIM_AUTOBTN 0
 #endif
 
 #define FD_SIM_UTC_BASE 1800000000LL
@@ -286,6 +294,95 @@ static void publish_logic_event(
     }
 }
 
+/* UI просить старт цілі за id (EVT_FOCUS_START.id != 0). Повертає true, якщо
+ * подію можна передавати в fs_handle_event. Кожна причина відмови має
+ * власне повідомлення в лозі. */
+static bool prepare_goal_start(focus_session_t *fs, const event_t *in)
+{
+    const schedule_t *cur = ts_schedule(&s_ts);
+    const goal_t *g = NULL;
+
+    for (uint8_t i = 0; i < cur->goal_count; i++) {
+        if (cur->goals[i].id == in->id) {
+            g = &cur->goals[i];
+            break;
+        }
+    }
+
+    if (!g) {
+        ESP_LOGW(TAG, "focus start refused: goal id=%u is not in schedule "
+                 "(version=%lu, goals=%u)", (unsigned)in->id,
+                 (unsigned long)ts_schedule_version(&s_ts),
+                 (unsigned)cur->goal_count);
+        return false;
+    }
+    if (g->minutes == 0) {
+        ESP_LOGW(TAG, "focus start refused: goal id=%u has duration 0 min",
+                 (unsigned)g->id);
+        return false;
+    }
+
+    fs_state_t st = fs_state(fs);
+
+    if (st == FS_RUNNING || st == FS_PAUSED || st == FS_SUSPENDED) {
+        const goal_t *cur_goal = fs_goal(fs);
+
+        if (cur_goal && cur_goal->id == g->id) {
+            ESP_LOGI(TAG, "focus start: goal id=%u is already %s, "
+                     "button acts as pause/resume", (unsigned)g->id,
+                     fs_state_name(st));
+            return true;
+        }
+        ESP_LOGW(TAG, "focus start refused: another session is %s "
+                 "(goal id=%u, %us left), requested goal id=%u",
+                 fs_state_name(st), (unsigned)(cur_goal ? cur_goal->id : 0),
+                 (unsigned)fs_remaining_seconds(fs), (unsigned)g->id);
+        return false;
+    }
+
+    if (!fs_select_goal(fs, g)) {
+        ESP_LOGW(TAG, "focus start refused: fs_select_goal failed "
+                 "(goal id=%u, session state=%s)", (unsigned)g->id,
+                 fs_state_name(st));
+        return false;
+    }
+    return true;
+}
+
+/* Після відновлення з NVS сесія є, а арбітр про неї нічого не знає, і екран
+ * лишається на таймері. Повідомляємо арбітру стан сесії тими самими подіями,
+ * що були б під час роботи. */
+static void sync_arbiter_session(const focus_session_t *fs)
+{
+    fs_state_t st = fs_state(fs);
+    const goal_t *g = fs_goal(fs);
+    event_t ev;
+    ui_cmd_t cmd;
+
+    if (!g || (st != FS_RUNNING && st != FS_PAUSED && st != FS_SUSPENDED)) {
+        return;
+    }
+
+    memset(&ev, 0, sizeof ev);
+    ev.type = EVT_FOCUS_START;
+    ev.id = g->id;
+    ev.value = (int32_t)g->minutes;
+    memcpy(ev.text, g->title, sizeof ev.text);
+    ev.text[sizeof ev.text - 1] = '\0';
+    (void)arb_handle_event(&s_arb, &ev, &cmd);
+
+    ev.type = (st == FS_SUSPENDED) ? EVT_FOCUS_SUSPENDED
+            : (st == FS_PAUSED)    ? EVT_FOCUS_PAUSE
+                                   : EVT_FOCUS_RESUME;
+    ev.value = (int32_t)fs_remaining_seconds(fs);
+    if (arb_handle_event(&s_arb, &ev, &cmd)) {
+        post_ui_cmd(&cmd);
+    }
+    ESP_LOGI(TAG, "storage: session goal id=%u %s, %us left shown on screen",
+             (unsigned)g->id, fs_state_name(st),
+             (unsigned)fs_remaining_seconds(fs));
+}
+
 static void handle_input(
     const event_t *in,
     sitting_monitor_t *sm,
@@ -302,25 +399,14 @@ static void handle_input(
         (int)in->value
     );
 
-    sm_handle_event(sm, in);
-
-    /* C5: UI просить старт цілі за id (EVT_FOCUS_START.id != 0): спершу вибираємо
-     * ціль у focus_session, далі звичайна обробка. id == 0 — старт готової цілі. */
-    if (in->type == EVT_FOCUS_START && in->id != 0) {
-        const schedule_t *cur = ts_schedule(&s_ts);
-        bool found = false;
-
-        for (uint8_t i = 0; i < cur->goal_count; i++) {
-            if (cur->goals[i].id == in->id) {
-                found = fs_select_goal(fs, &cur->goals[i]);
-                break;
-            }
-        }
-        if (!found) {
-            ESP_LOGW(TAG, "focus start: goal id=%u not found or session busy",
-                     (unsigned)in->id);
-        }
+    /* Старт цілі за id: якщо його відхилено, подію далі не передаємо.
+     * Інакше вона спрацювала б як пауза/продовження ЧУЖОЇ сесії. */
+    if (in->type == EVT_FOCUS_START && in->id != 0 &&
+        !prepare_goal_start(fs, in)) {
+        return;
     }
+
+    sm_handle_event(sm, in);
 
     if (fs_handle_event(fs, in, &out)) {
         emit(&out);
@@ -467,6 +553,8 @@ static void logic_task(void *arg)
 
             publish_goals();
         }
+
+        sync_arbiter_session(&fs);
     } else {
         ESP_LOGE(
             TAG,
@@ -808,7 +896,11 @@ static void demo_task(void *arg)
     (void)evg_init(
         &gen,
         k_sim_buttons,
+#if FD_SIM_AUTOBTN
         sizeof k_sim_buttons / sizeof k_sim_buttons[0],
+#else
+        0,
+#endif
         0
     );
 
@@ -826,11 +918,6 @@ static void demo_task(void *arg)
                 post_event(&ev);
             }
         }
-
-        /* Кнопки UI до появи справжніх (C4): на 6-й с відкрити список цілей,
-         * на 8-й вибрати першу ціль (старт сесії). */
-        if (sec == 6) (void)app_ui_input(2);    /* SELECT */
-        if (sec == 8) (void)app_ui_input(2);    /* SELECT */
 
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
@@ -872,6 +959,20 @@ static int16_t clock_minutes(void)
     return u < 0 ? (int16_t)-1 : (int16_t)((u / 60) % 1440);
 }
 
+/* Звук: лог-рядок (як раніше) + справжній зумер. */
+static void (*s_ui_hw_log_sound)(void *ctx, sound_t s);
+static void ui_sound(void *ctx, sound_t snd)
+{
+    if (s_ui_hw_log_sound) s_ui_hw_log_sound(ctx, snd);
+    buzzer_play(snd);
+}
+
+/* Кнопки/енкодер -> черга UI Task (код збігається з ui_input_t). */
+static void on_input(uint8_t code)
+{
+    (void)app_ui_input(code);
+}
+
 static void ui_task(void *arg)
 {
     (void)arg;
@@ -881,7 +982,16 @@ static void ui_task(void *arg)
     } else {
         ESP_LOGW(TAG_UI, "screen: no display, frames go to the log");
     }
+    if (buzzer_init() == ESP_OK) {
+        s_ui_hw_log_sound = s_ui_hw.sound;
+        s_ui_hw.sound = ui_sound;
+    } else {
+        ESP_LOGW(TAG_UI, "buzzer init failed: sounds go to the log only");
+    }
     ui_ctrl_init(&s_ui, &s_ui_hw);
+    if (input_init(on_input) != ESP_OK) {
+        ESP_LOGW(TAG_UI, "input init failed: no encoder/buttons");
+    }
 
     uint32_t goals_ver = 0;
     uint32_t last_tick_ms = now_ms();
@@ -1094,6 +1204,9 @@ fd_err_t app_tasks_start(void)
     }
 
     s_cfg = fd_config_default();
+    /* Повернення до столу: відлік продовжується, лише коли людина
+     * безперервно присутня 10 с (типово 2 с: занадто швидко). */
+    s_cfg.presence_back_debounce_s = 10;
 
     fd_hb_init(
         &s_hb,

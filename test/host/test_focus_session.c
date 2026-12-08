@@ -86,8 +86,10 @@ static void test_select_and_start(void)
     CHECK(strcmp(out.text, "Англійська") == 0);
     CHECK(fs_state(&fs) == FS_RUNNING);
 
-    CHECK(!send(&fs, EVT_FOCUS_START, 0, &out));        /* повторний старт */
     CHECK(!fs_select_goal(&fs, &g));                    /* під час сесії */
+    CHECK(send(&fs, EVT_FOCUS_START, 0, &out));         /* друге натискання = ручна пауза */
+    CHECK(out.type == EVT_FOCUS_PAUSE && fs_state(&fs) == FS_PAUSED);
+    CHECK(!fs_select_goal(&fs, &g));                    /* і на паузі */
 }
 
 static void test_countdown_and_done(void)
@@ -213,8 +215,54 @@ static void test_ignored_events(void)
 
     send(&fs, EVT_PRESENCE_LOST, 0, &out);
     CHECK(!send(&fs, EVT_PRESENCE_LOST, 0, &out));         /* повторний LOST */
-    CHECK(!send(&fs, EVT_FOCUS_START, 0, &out));           /* кнопка в PAUSED */
+    CHECK(send(&fs, EVT_FOCUS_START, 0, &out));            /* кнопка в автопаузі = далі */
+    CHECK(out.type == EVT_FOCUS_RESUME && fs_state(&fs) == FS_RUNNING);
+}
+
+/* Ручна пауза кнопкою (E3): присутність її не знімає і не рахується відсутністю. */
+static void test_manual_pause(void)
+{
+    focus_session_t fs; event_t out;
+    start_running(&fs, NULL, 10);
+    run(&fs, 60);
+    CHECK(fs_remaining_seconds(&fs) == MIN(10) - 60);
+
+    CHECK(send(&fs, EVT_FOCUS_START, 5, &out));            /* кнопка: пауза */
+    CHECK(out.type == EVT_FOCUS_PAUSE && out.ts_us == 5);
+    CHECK(out.value == (int32_t)(MIN(10) - 60) && out.id == 1);
+    CHECK(fs_state(&fs) == FS_PAUSED && fs.manual_pause);
+
+    counts_t c = run(&fs, MIN(30));                        /* довго: не SUSPENDED, час стоїть */
+    CHECK(c.susp == 0 && c.done == 0);
     CHECK(fs_state(&fs) == FS_PAUSED);
+    CHECK(fs_remaining_seconds(&fs) == MIN(10) - 60);
+    CHECK(fs_paused_seconds(&fs) == 0);                    /* це не відсутність */
+
+    CHECK(!send(&fs, EVT_PRESENCE_LOST, 0, &out));         /* радар нічого не змінює */
+    CHECK(!send(&fs, EVT_PRESENCE_BACK, 0, &out));
+    CHECK(fs_state(&fs) == FS_PAUSED);
+
+    CHECK(send(&fs, EVT_FOCUS_START, 9, &out));            /* кнопка: далі */
+    CHECK(out.type == EVT_FOCUS_RESUME && out.ts_us == 9);
+    CHECK(fs_state(&fs) == FS_RUNNING && !fs.manual_pause);
+    c = run(&fs, MIN(10) - 60);
+    CHECK(c.done == 1);
+
+    /* автопауза після ручної паузи працює як раніше */
+    start_running(&fs, NULL, 10);
+    send(&fs, EVT_FOCUS_START, 0, &out);                   /* ручна пауза */
+    send(&fs, EVT_FOCUS_START, 0, &out);                   /* далі */
+    CHECK(send(&fs, EVT_PRESENCE_LOST, 0, &out) && out.type == EVT_FOCUS_PAUSE);
+    CHECK(!fs.manual_pause);
+    CHECK(send(&fs, EVT_PRESENCE_BACK, 0, &out) && out.type == EVT_FOCUS_RESUME);
+    CHECK(fs_state(&fs) == FS_RUNNING);
+
+    /* скасування знімає ознаку ручної паузи */
+    start_running(&fs, NULL, 10);
+    send(&fs, EVT_FOCUS_START, 0, &out);
+    CHECK(fs.manual_pause);
+    fs_cancel(&fs);
+    CHECK(!fs.manual_pause && fs_state(&fs) == FS_IDLE);
 }
 
 static void test_big_dt(void)
@@ -296,6 +344,7 @@ int main(void)
     test_suspend_and_resume_by_button();
     test_cancel();
     test_ignored_events();
+    test_manual_pause();
     test_big_dt();
     test_custom_suspend();
     test_reselect_after_done();

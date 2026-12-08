@@ -546,6 +546,34 @@ static void test_text_and_nulls(void)
     CHECK(strcmp(arb_layer_name((arb_layer_t)99), "?") == 0);
 }
 
+/* Відновлення сесії з NVS: арбітру подаються START + PAUSE/RESUME/SUSPENDED
+ * (так робить sync_arbiter_session). Екран має показати сесію, а не таймер. */
+static void test_restored_session_visible(void)
+{
+    arbiter_t a; ui_cmd_t o;
+
+    arb_init(&a);
+    ev(&a, EVT_FOCUS_START, 2, 25, "Second goal", &o);
+    CHECK(ev(&a, EVT_FOCUS_PAUSE, 2, 1483, NULL, &o));
+    CHECK(o.screen == SCREEN_FOCUS_PAUSED);
+    CHECK(o.value == 1483);
+    CHECK(arb_layer(&a) == ARB_LAYER_FOCUS);
+    CHECK(ev(&a, EVT_FOCUS_RESUME, 2, 1483, NULL, &o));  /* людина повернулась */
+    CHECK(o.screen == SCREEN_FOCUS);
+    CHECK(o.value == 1483);
+
+    arb_init(&a);
+    ev(&a, EVT_FOCUS_START, 2, 25, "Second goal", &o);
+    CHECK(ev(&a, EVT_FOCUS_SUSPENDED, 2, 900, NULL, &o));
+    CHECK(o.screen == SCREEN_FOCUS_PAUSED);
+    CHECK(o.value == 900);
+
+    /* Без синхронізації відновлена сесія для арбітра невидима. */
+    arb_init(&a);
+    CHECK(!ev(&a, EVT_FOCUS_RESUME, 2, 1483, NULL, &o));
+    CHECK(arb_layer(&a) == ARB_LAYER_IDLE);
+}
+
 int main(void)
 {
     test_idle_and_ignored();
@@ -561,6 +589,7 @@ int main(void)
     test_e9_scenarios();
     test_random_against_model();
     test_text_and_nulls();
+    test_restored_session_visible();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

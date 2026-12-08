@@ -7,19 +7,25 @@
  *          кнопки --ui_ctrl_input--> подія для Logic Task (event_bus_post)
  *          щосекунди --ui_ctrl_tick--> таймаут списку цілей, годинник
  *
- * Кнопки (три жести; на платі їх дадуть кнопки/енкодер від A, C4):
- *   UI_IN_NEXT    коротке: наступний пункт
- *   UI_IN_SELECT  підтвердити
- *   UI_IN_LONG    довге: «виконано» / назад
+ * Керування (на платі: енкодер + окрема кнопка, components/input):
+ *   UI_IN_NEXT    обертання енкодера
+ *   UI_IN_SELECT  коротке натискання енкодера
+ *   UI_IN_LONG    утримання (~1.4 с) енкодера або окремої кнопки
+ *   UI_IN_ACTION  коротке натискання окремої кнопки
  *
- *   екран        NEXT/SELECT            LONG
- *   IDLE         відкрити список цілей  —
- *   GOAL_LIST    NEXT: далі по колу     вихід зі списку
- *                SELECT: EVT_FOCUS_START (id цілі)
- *   TASK         SELECT: EVT_TASK_SEEN  EVT_TASK_DONE
- *   інші         —                      —
+ *   екран        NEXT              SELECT                ACTION                LONG
+ *   IDLE (таймер до старту; ціль і тривалість)
+ *                —                 відкрити список       EVT_FOCUS_START(id)   —
+ *   GOAL_LIST    наступна ціль     підтвердити ціль,     —                     —
+ *                (по колу)         назад на таймер
+ *                                  (без автозапуску)
+ *   FOCUS,       —                 —                     EVT_FOCUS_START       —
+ *   FOCUS_PAUSED                                         (id 0: пауза/далі)
+ *   TASK         —                 EVT_TASK_SEEN         EVT_TASK_SEEN         EVT_TASK_DONE
+ *   інші         —                 —                     —                     —
  * Список цілей — локальний вигляд над IDLE: будь-яка команда арбітра, крім IDLE,
- * закриває його; через UI_LIST_TIMEOUT_S без кнопок він закривається сам.
+ * закриває його; через UI_LIST_TIMEOUT_S без кнопок він закривається сам
+ * (вибір при цьому не змінюється).
  */
 #ifndef UI_CORE_H
 #define UI_CORE_H
@@ -37,7 +43,8 @@ typedef enum {
     UI_IN_NONE = 0,
     UI_IN_NEXT,
     UI_IN_SELECT,
-    UI_IN_LONG
+    UI_IN_LONG,
+    UI_IN_ACTION
 } ui_input_t;
 
 typedef struct {
@@ -46,7 +53,8 @@ typedef struct {
     bool           have_cmd;
     goal_t         goals[FD_MAX_GOALS];
     uint8_t        goal_count;
-    uint8_t        selected;
+    uint8_t        selected;     /* курсор у списку цілей */
+    uint8_t        chosen;       /* підтверджена ціль (екран таймера) */
     bool           list_open;
     uint32_t       list_idle_s;
     int16_t        clock_min;    /* -1 = невідомо */
@@ -56,7 +64,7 @@ typedef struct {
 
 void ui_ctrl_init(ui_ctrl_t *u, const ui_hw_t *hw);
 
-/* Копія списку цілей (з розкладу). Виділення скидається, якщо вийшло за межі. */
+/* Копія списку цілей (з розкладу). Підтверджена ціль зберігається за id, інакше перша. */
 void ui_ctrl_set_goals(ui_ctrl_t *u, const goal_t *goals, uint8_t count);
 
 /* Нова команда арбітра: кільце, звук (один раз), перемальовування. */
