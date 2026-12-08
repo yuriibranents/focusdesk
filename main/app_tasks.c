@@ -26,6 +26,7 @@
 #include "sync_time.h"
 #include "sync_mqtt.h"
 #include "ui_core.h"
+#include "ui_hw_lcd.h"
 
 static const char *TAG = "app";
 
@@ -874,7 +875,12 @@ static int16_t clock_minutes(void)
 static void ui_task(void *arg)
 {
     (void)arg;
-    ui_hw_log_init(&s_ui_hw, &s_ui_hwlog, ui_log_sink, NULL);
+    ui_hw_log_init(&s_ui_hw, &s_ui_hwlog, ui_log_sink, NULL);   /* кільце, звук і запасний екран */
+    if (ui_hw_lcd_init(&s_ui_hw)) {
+        ESP_LOGI(TAG_UI, "screen: ST7789 display");
+    } else {
+        ESP_LOGW(TAG_UI, "screen: no display, frames go to the log");
+    }
     ui_ctrl_init(&s_ui, &s_ui_hw);
 
     uint32_t goals_ver = 0;

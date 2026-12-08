@@ -15,4 +15,5 @@ idf_component_register(
         storage
         sync
         ui
+        ui_lcd
 )
