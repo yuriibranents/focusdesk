@@ -135,3 +135,32 @@ target_include_directories(ui_demo PRIVATE
   ../../components/arbiter/include)
 add_test(NAME ui_demo
   COMMAND ui_demo --check ${CMAKE_CURRENT_SOURCE_DIR}/ui_screens.expected)
+
+# C7: MQTT JSON protocol tests
+set(CJSON_DIR
+    "$ENV{IDF_PATH}/components/json/cJSON"
+    CACHE PATH "Path to cJSON sources")
+
+if(EXISTS "${CJSON_DIR}/cJSON.c" AND
+   EXISTS "${CJSON_DIR}/cJSON.h")
+
+  add_executable(test_sync_protocol
+    test_sync_protocol.c
+    ../../components/sync/sync_protocol.c
+    "${CJSON_DIR}/cJSON.c")
+
+  target_include_directories(test_sync_protocol PRIVATE
+    ../../components/focusdesk_common/include
+    ../../components/sync/include
+    "${CJSON_DIR}")
+
+  if(UNIX)
+    target_link_libraries(test_sync_protocol PRIVATE m)
+  endif()
+
+  add_test(NAME sync_protocol COMMAND test_sync_protocol)
+
+else()
+  message(WARNING
+    "cJSON not found: sync_protocol tests disabled")
+endif()

@@ -8,7 +8,7 @@ from bot import commands
 from bot.db import Database
 
 TZ = ZoneInfo("Europe/Kyiv")
-NOW = datetime(2026, 10, 20, 12, 0, tzinfo=TZ)  # 20.10.2026 ще літній час: UTC+3
+NOW = datetime(2026, 10, 20, 12, 0, tzinfo=TZ)
 
 
 @pytest.fixture
@@ -17,14 +17,17 @@ def db(tmp_path):
 
 
 class FakePublish:
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, ack=None):
         self.fail = fail
+        self.ack = ack
         self.calls = []
 
     async def __call__(self, schedule):
         if self.fail:
             raise ConnectionError("broker down")
+
         self.calls.append(schedule)
+        return self.ack
 
 
 def run(coro):
@@ -38,7 +41,8 @@ def test_focus_saves_and_publishes(db):
     assert len(pub.calls) == 1
     sent = pub.calls[0]
     assert sent["date"] == "2026-10-20"
-    assert sent["goals"][0]["title"] == "Англійська" and sent["goals"][0]["minutes"] == 120
+    assert sent["goals"][0]["title"] == "Англійська"
+    assert sent["goals"][0]["minutes"] == 120
     assert sent["schedule_version"] == db.schedule_version()
 
 
@@ -62,12 +66,15 @@ def test_task_in_past_rejected(db):
     pub = FakePublish()
     reply = run(commands.task(db, pub, "11:00 x", NOW))
     assert reply.startswith("❌") and "минув" in reply
-    assert pub.calls == [] and db.get_schedule("2026-10-20")["tasks"] == []
+    assert pub.calls == []
+    assert db.get_schedule("2026-10-20")["tasks"] == []
 
 
 def test_publish_failure_keeps_data_and_says_so(db):
     reply = run(commands.task(db, FakePublish(fail=True), "15:30 x", NOW))
-    assert reply.startswith("✅") and "⚠️" in reply and "не надіслано" in reply
+    assert reply.startswith("✅")
+    assert "⚠️" in reply
+    assert "не надіслано" in reply
     assert len(db.get_schedule("2026-10-20")["tasks"]) == 1
 
 
@@ -89,3 +96,65 @@ def test_today_hides_done_tasks(db):
     run(commands.task(db, FakePublish(), "15:30 x", NOW))
     db.mark_task_done(1)
     assert commands.today(db, NOW) == "На сьогодні нічого не заплановано."
+
+
+# MQTT ACK tests
+
+
+def test_focus_ack_success(db):
+    pub = FakePublish(ack=True)
+
+    reply = run(commands.focus(db, pub, "Python 1h", NOW))
+
+    assert reply.startswith("✅")
+    assert "Розклад отримано та підтверджено пристроєм." in reply
+    assert "⚠️" not in reply
+    assert len(pub.calls) == 1
+    assert len(db.get_schedule("2026-10-20")["goals"]) == 1
+
+
+def test_focus_ack_timeout(db):
+    pub = FakePublish(ack=False)
+
+    reply = run(commands.focus(db, pub, "Python 1h", NOW))
+
+    assert reply.startswith("✅")
+    assert "⚠️" in reply
+    assert "не підтвердив отримання" in reply
+    assert len(pub.calls) == 1
+    assert len(db.get_schedule("2026-10-20")["goals"]) == 1
+
+
+def test_task_ack_success(db):
+    pub = FakePublish(ack=True)
+
+    reply = run(commands.task(db, pub, "15:30 Навчання", NOW))
+
+    assert reply.startswith("✅")
+    assert "Розклад отримано та підтверджено пристроєм." in reply
+    assert "⚠️" not in reply
+    assert len(pub.calls) == 1
+    assert len(db.get_schedule("2026-10-20")["tasks"]) == 1
+
+
+def test_task_ack_timeout(db):
+    pub = FakePublish(ack=False)
+
+    reply = run(commands.task(db, pub, "15:30 Навчання", NOW))
+
+    assert reply.startswith("✅")
+    assert "⚠️" in reply
+    assert "не підтвердив отримання" in reply
+    assert len(pub.calls) == 1
+    assert len(db.get_schedule("2026-10-20")["tasks"]) == 1
+
+
+def test_focus_offline_keeps_data(db):
+    pub = FakePublish(fail=True)
+
+    reply = run(commands.focus(db, pub, "Python 1h", NOW))
+
+    assert reply.startswith("✅")
+    assert "⚠️" in reply
+    assert "не надіслано" in reply
+    assert len(db.get_schedule("2026-10-20")["goals"]) == 1
