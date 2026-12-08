@@ -8,7 +8,7 @@
 #ifndef UI_HW_H
 #define UI_HW_H
 
-#include "display.h"
+#include "screens.h"
 #include "display_text.h"
 
 #ifdef __cplusplus

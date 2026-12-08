@@ -1,5 +1,5 @@
 /*
- * display — інтерфейс екрана й рендер екранів FocusDesk (C2).
+ * screens — інтерфейс екрана й рендер екранів FocusDesk (C2).
  *
  * Рендер (screens.c) не знає, яке залізо під ним: він збирає до DISP_ROWS
  * рядків тексту (UTF-8, кирилиця) і віддає їх драйверові через display_ops_t.
@@ -11,8 +11,8 @@
  * disp_style_t підказує драйверові: BIG — великий шрифт (час), INVERT — світле
  * на темному (увага).
  */
-#ifndef DISPLAY_H
-#define DISPLAY_H
+#ifndef SCREENS_H
+#define SCREENS_H
 
 #include "focusdesk_common.h"
 
@@ -56,4 +56,4 @@ size_t disp_utf8_len(const char *s);            /* кількість симво
 #ifdef __cplusplus
 }
 #endif
-#endif /* DISPLAY_H */
+#endif /* SCREENS_H */

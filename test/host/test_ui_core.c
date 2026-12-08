@@ -1,4 +1,4 @@
-/* Тести display + ui_core (C2, C5). Без заліза: текстовий бекенд у буфер. */
+/* Тести screens + ui_core (C2, C5). Без заліза: текстовий бекенд у буфер. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

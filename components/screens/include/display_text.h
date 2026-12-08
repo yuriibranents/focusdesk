@@ -10,7 +10,7 @@
 #ifndef DISPLAY_TEXT_H
 #define DISPLAY_TEXT_H
 
-#include "display.h"
+#include "screens.h"
 
 #ifdef __cplusplus
 extern "C" {

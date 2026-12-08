@@ -107,20 +107,20 @@ endforeach()
 
 add_executable(test_ui_core
   test_ui_core.c
-  ../../components/display/screens.c
-  ../../components/display/display_text.c
+  ../../components/screens/screens.c
+  ../../components/screens/display_text.c
   ../../components/ui/ui_core.c
   ../../components/ui/ui_hw_log.c)
 target_include_directories(test_ui_core PRIVATE
   ../../components/focusdesk_common/include
-  ../../components/display/include
+  ../../components/screens/include
   ../../components/ui/include)
 add_test(NAME ui_core COMMAND test_ui_core)
 
 add_executable(ui_demo
   ui_demo.c
-  ../../components/display/screens.c
-  ../../components/display/display_text.c
+  ../../components/screens/screens.c
+  ../../components/screens/display_text.c
   ../../components/ui/ui_core.c
   ../../components/ui/ui_hw_log.c
   ../../components/focus_session/focus_session.c
@@ -128,7 +128,7 @@ add_executable(ui_demo
   ../../components/arbiter/arbiter.c)
 target_include_directories(ui_demo PRIVATE
   ../../components/focusdesk_common/include
-  ../../components/display/include
+  ../../components/screens/include
   ../../components/ui/include
   ../../components/focus_session/include
   ../../components/task_scheduler/include
