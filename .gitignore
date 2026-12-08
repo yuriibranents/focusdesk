@@ -24,4 +24,9 @@ __pycache__/
 !.vscode/extensions.json
 .idea/
 *.log
-tools/out/desktop.ini
+tools/out/
+
+# Mosquitto runtime files and credentials
+deploy/mosquitto/config/passwd
+deploy/mosquitto/data/
+deploy/mosquitto/log/
