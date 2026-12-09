@@ -65,14 +65,62 @@ static void emit(const event_t *out)
     if (arb_handle_event(&arb, out, &cmd)) to_ui(&cmd);
 }
 
+/* Синхронізація арбітра з актуальним станом focus_session. */
+static void sync_focus(void)
+{
+    arb_focus_t state = ARB_FOCUS_NONE;
+    switch (fs_state(&fs)) {
+    case FS_RUNNING:   state = ARB_FOCUS_RUNNING; break;
+    case FS_PAUSED:    state = ARB_FOCUS_PAUSED; break;
+    case FS_SUSPENDED: state = ARB_FOCUS_SUSPENDED; break;
+    default: break;
+    }
+    const goal_t *goal = fs_goal(&fs);
+    ui_cmd_t cmd;
+    if (arb_sync_focus(&arb, state, goal ? goal->id : 0,
+                       goal ? goal->title : NULL, fs.total_s,
+                       fs_remaining_seconds(&fs), &cmd)) {
+        to_ui(&cmd);
+    }
+}
+
+static bool prepare_goal_start(const event_t *in)
+{
+    const schedule_t *s = ts_schedule(&ts);
+    const goal_t *goal = NULL;
+
+    for (uint8_t i = 0; i < s->goal_count; i++) {
+        if (s->goals[i].id == in->id) {
+            goal = &s->goals[i];
+            break;
+        }
+    }
+
+    if (!goal || goal->minutes == 0) return false;
+
+    fs_state_t state = fs_state(&fs);
+
+    if (state == FS_RUNNING ||
+        state == FS_PAUSED ||
+        state == FS_SUSPENDED) {
+        const goal_t *current = fs_goal(&fs);
+
+        return current && current->id == goal->id;
+    }
+
+    return fs_select_goal(&fs, goal);
+}
+
 /* Те саме, що handle_input у Logic Task (app_tasks.c). */
 static void logic_input(const event_t *in)
 {
     event_t out;
-    if (in->type == EVT_FOCUS_START && in->id != 0) {
-        const schedule_t *s = ts_schedule(&ts);
-        for (uint8_t i = 0; i < s->goal_count; i++)
-            if (s->goals[i].id == in->id) { (void)fs_select_goal(&fs, &s->goals[i]); break; }
+    if (in->type == EVT_FOCUS_START && in->id != 0 &&
+        !prepare_goal_start(in)) {
+        sync_focus();
+        ui_cmd_t cmd;
+        if (arb_current(&arb, &cmd)) to_ui(&cmd);
+        return;
     }
     if (fs_handle_event(&fs, in, &out)) emit(&out);
     if (ts_handle_event(&ts, in, &out)) emit(&out);
@@ -80,6 +128,7 @@ static void logic_input(const event_t *in)
         ui_cmd_t cmd;
         if (arb_handle_event(&arb, in, &cmd)) to_ui(&cmd);
     }
+    sync_focus();
 }
 
 static void post(event_type_t type, int32_t value)
@@ -123,6 +172,7 @@ static void second(void)
 
     if (fs_tick(&fs, 1, now_us, &out)) emit(&out);
     if (ts_tick(&ts, 1, UTC_BASE + (fd_unix_t)t_s, now_us, &out)) emit(&out);
+    sync_focus();
     if (arb_tick(&arb, 1, &cmd)) to_ui(&cmd);
     ui_ctrl_tick(&ui, 1, 9 * 60 + 5);
     t_s++;

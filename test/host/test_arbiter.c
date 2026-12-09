@@ -59,6 +59,7 @@ static void test_idle_and_ignored(void)
 static void test_focus_lifecycle(void)
 {
     arbiter_t a; ui_cmd_t o;
+
     arb_init(&a);
 
     CHECK(ev(&a, EVT_FOCUS_START, 3, 2, "Англійська", &o));
@@ -70,10 +71,22 @@ static void test_focus_lifecycle(void)
     CHECK(is_rgb(&o, ARB_RGB_FOCUS));
     CHECK(o.sound == SOUND_NONE);
 
-    CHECK(arb_tick(&a, 1, &o));                         /* відлік раз на тік */
+    /* Арбітр більше не відраховує час самостійно. */
+    CHECK(!arb_tick(&a, 1, &o));
+
+    CHECK(arb_current(&a, &o));
+    CHECK(o.value == 120);
+
+    /* Актуальний залишок надходить від focus_session. */
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_RUNNING, 3, "Англійська", 120, 119, &o));
+
     CHECK(o.value == 119);
     CHECK(o.sound == SOUND_NONE);
-    CHECK(ticks(&a, 59) == 59);
+
+    CHECK(ticks(&a, 59) == 0);
+
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_RUNNING, 3, "Англійська", 120, 60, &o));
+
     CHECK(arb_current(&a, &o));
     CHECK(o.value == 60);
     CHECK(o.ring_value == 50);
@@ -83,23 +96,27 @@ static void test_focus_lifecycle(void)
     CHECK(o.ring_mode == RING_PULSE);
     CHECK(is_rgb(&o, ARB_RGB_PAUSED));
     CHECK(o.value == 60);
-    CHECK(ticks(&a, 100) == 0);                         /* на паузі час не йде */
+
+    CHECK(ticks(&a, 100) == 0);
+
     arb_current(&a, &o);
     CHECK(o.value == 60);
 
     CHECK(ev(&a, EVT_FOCUS_RESUME, 3, 60, "Англійська", &o));
     CHECK(o.screen == SCREEN_FOCUS);
     CHECK(o.ring_value == 50);
+
     CHECK(ev(&a, EVT_FOCUS_PAUSE, 3, 60, NULL, &o));
     CHECK(ev(&a, EVT_FOCUS_SUSPENDED, 3, 60, NULL, &o));
     CHECK(o.screen == SCREEN_FOCUS_PAUSED);
     CHECK(o.ring_mode == RING_STATIC);
     CHECK(is_rgb(&o, ARB_RGB_SUSPENDED));
-    CHECK(strcmp(o.text, "Англійська") == 0);           /* назва лишилась */
+    CHECK(strcmp(o.text, "Англійська") == 0);
+
     CHECK(ev(&a, EVT_FOCUS_RESUME, 3, 60, NULL, &o));
     CHECK(o.screen == SCREEN_FOCUS);
 
-    /* завершення: банер із сигналом, потім IDLE */
+    /* Завершення: банер із сигналом, потім IDLE. */
     CHECK(ev(&a, EVT_FOCUS_DONE, 3, 2, "Англійська", &o));
     CHECK(o.screen == SCREEN_FOCUS);
     CHECK(o.ring_mode == RING_PULSE);
@@ -110,8 +127,13 @@ static void test_focus_lifecycle(void)
     CHECK(strcmp(o.text, "Англійська") == 0);
     CHECK(arb_layer(&a) == ARB_LAYER_DONE);
 
-    CHECK(ticks(&a, ARB_DONE_BANNER_S - 1) == 0);       /* банер висить без оновлень */
-    CHECK(arb_tick(&a, 1, &o));                          /* і зникає */
+    /* Синхронізація завершеної сесії не прибирає банер. */
+    CHECK(!arb_sync_focus(&a, ARB_FOCUS_NONE, 0, NULL, 0, 0, &o));
+
+    CHECK(arb_layer(&a) == ARB_LAYER_DONE);
+
+    CHECK(ticks(&a, ARB_DONE_BANNER_S - 1) == 0);
+    CHECK(arb_tick(&a, 1, &o));
     CHECK(o.screen == SCREEN_IDLE);
     CHECK(o.sound == SOUND_NONE);
     CHECK(arb_layer(&a) == ARB_LAYER_IDLE);
@@ -120,9 +142,14 @@ static void test_focus_lifecycle(void)
 static void test_break_over_focus(void)
 {
     arbiter_t a; ui_cmd_t o;
+
     arb_init(&a);
+
     ev(&a, EVT_FOCUS_START, 1, 10, "Фокус", &o);
+
     ticks(&a, 5);
+
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_RUNNING, 1, "Фокус", 600, 595, &o));
 
     CHECK(ev(&a, EVT_BREAK_DUE, 0, 0, NULL, &o));
     CHECK(o.screen == SCREEN_BREAK);
@@ -132,11 +159,16 @@ static void test_break_over_focus(void)
     CHECK(o.sound == SOUND_BEEP_SHORT);
     CHECK(arb_layer(&a) == ARB_LAYER_BREAK);
 
-    CHECK(ticks(&a, 10) == 0);                          /* фокус під перервою не оновлює екран */
+    CHECK(ticks(&a, 10) == 0);
 
-    CHECK(ev(&a, EVT_BREAK_DONE, 0, 0, NULL, &o));      /* повернення до фокусу */
+    /* Сесія оновлюється у фоні, екран перерви залишається. */
+    CHECK(!arb_sync_focus(&a, ARB_FOCUS_RUNNING, 1, "Фокус", 600, 585, &o));
+
+    CHECK(arb_layer(&a) == ARB_LAYER_BREAK);
+
+    CHECK(ev(&a, EVT_BREAK_DONE, 0, 0, NULL, &o));
     CHECK(o.screen == SCREEN_FOCUS);
-    CHECK(o.value == 600 - 15);                         /* час ішов у фоні */
+    CHECK(o.value == 600 - 15);
     CHECK(o.sound == SOUND_NONE);
     CHECK(arb_layer(&a) == ARB_LAYER_FOCUS);
 }
@@ -240,12 +272,12 @@ static void test_two_tasks(void)
 
 static void test_priority_matrix(void)
 {
-    /* 24 комбінації: задача, "Повернись", перерва, {нічого, фокус, банер}.
-     * Результат не залежить від порядку подій. */
+    /* 24 ╨║╨╛╨╝╨▒╤Ц╨╜╨░╤Ж╤Ц╤Ч: ╨╖╨░╨┤╨░╤З╨░, "╨Я╨╛╨▓╨╡╤А╨╜╨╕╤Б╤М", ╨┐╨╡╤А╨╡╤А╨▓╨░, {╨╜╤Ц╤З╨╛╨│╨╛, ╤Д╨╛╨║╤Г╤Б, ╨▒╨░╨╜╨╡╤А}.
+     * ╨а╨╡╨╖╤Г╨╗╤М╤В╨░╤В ╨╜╨╡ ╨╖╨░╨╗╨╡╨╢╨╕╤В╤М ╨▓╤Ц╨┤ ╨┐╨╛╤А╤П╨┤╨║╤Г ╨┐╨╛╨┤╤Ц╨╣. */
     for (int pass = 0; pass < 2; pass++) {
         for (int m = 0; m < 24; m++) {
             bool task = m & 1, absence = m & 2, brk = m & 4;
-            int fd = m / 8;                              /* 0 нічого, 1 фокус, 2 банер */
+            int fd = m / 8;                              /* 0 ╨╜╤Ц╤З╨╛╨│╨╛, 1 ╤Д╨╛╨║╤Г╤Б, 2 ╨▒╨░╨╜╨╡╤А */
             arbiter_t a; ui_cmd_t o;
             arb_init(&a);
 
@@ -326,47 +358,63 @@ static void test_sync_tasks(void)
 static void test_dups_and_edge_cases(void)
 {
     arbiter_t a; ui_cmd_t o;
+
     arb_init(&a);
 
     CHECK(ev(&a, EVT_BREAK_DUE, 0, 0, NULL, &o));
-    CHECK(!ev(&a, EVT_BREAK_DUE, 0, 0, NULL, &o));       /* повтор не дзвенить */
+    CHECK(!ev(&a, EVT_BREAK_DUE, 0, 0, NULL, &o));
+
     ev(&a, EVT_BREAK_DONE, 0, 0, NULL, &o);
+
     CHECK(ev(&a, EVT_ABSENCE_ALERT, 0, 0, NULL, &o));
     CHECK(!ev(&a, EVT_ABSENCE_ALERT, 0, 0, NULL, &o));
+
     ev(&a, EVT_PRESENCE_BACK, 0, 0, NULL, &o);
 
-    /* події фокусу без старту ігноруються */
+    /* Події фокусу без старту ігноруються. */
     CHECK(!ev(&a, EVT_FOCUS_PAUSE, 1, 30, NULL, &o));
     CHECK(!ev(&a, EVT_FOCUS_RESUME, 1, 30, NULL, &o));
     CHECK(!ev(&a, EVT_FOCUS_SUSPENDED, 1, 30, NULL, &o));
     CHECK(arb_layer(&a) == ARB_LAYER_IDLE);
 
-    /* некоректна тривалість: без ділення на нуль */
+    /* Некоректна тривалість. */
     CHECK(ev(&a, EVT_FOCUS_START, 1, -5, "Z", &o));
     CHECK(o.ring_value == 0);
     CHECK(o.value == 0);
-    CHECK(ticks(&a, 3) == 0);                             /* нічого не змінюється */
+    CHECK(ticks(&a, 3) == 0);
 
-    /* великий dt: залишок не йде в мінус */
+    /* Великий dt не змінює час фокус-сесії. */
     CHECK(ev(&a, EVT_FOCUS_START, 1, 1, "Z", &o));
-    CHECK(arb_tick(&a, 100000, &o));
+
+    CHECK(!arb_tick(&a, 100000, &o));
+
+    CHECK(arb_current(&a, &o));
+    CHECK(o.value == 60);
+
+    /* Нульовий залишок передається через синхронізацію. */
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_RUNNING, 1, "Z", 60, 0, &o));
+
     CHECK(o.value == 0);
     CHECK(o.ring_value == 100);
+
     CHECK(ev(&a, EVT_FOCUS_DONE, 1, 1, "Z", &o));
-    CHECK(arb_tick(&a, 100000, &o));                       /* банер закінчився */
+    CHECK(arb_tick(&a, 100000, &o));
     CHECK(o.screen == SCREEN_IDLE);
 
-    /* новий старт знімає банер */
+    /* Новий старт знімає банер. */
     ev(&a, EVT_FOCUS_START, 1, 1, "Q", &o);
     ev(&a, EVT_FOCUS_DONE, 1, 1, "Q", &o);
+
     CHECK(arb_layer(&a) == ARB_LAYER_DONE);
+
     CHECK(ev(&a, EVT_FOCUS_START, 2, 5, "W", &o));
     CHECK(o.screen == SCREEN_FOCUS);
     CHECK(o.sound == SOUND_NONE);
     CHECK(o.value == 300);
 
-    /* DONE без тексту бере назву з сесії */
+    /* DONE без тексту бере назву з сесії. */
     ev(&a, EVT_FOCUS_DONE, 0, 5, NULL, &o);
+
     CHECK(strcmp(o.text, "W") == 0);
 }
 
@@ -374,47 +422,69 @@ static void test_e9_scenarios(void)
 {
     arbiter_t a; ui_cmd_t o;
 
-    /* E9-1: перерва в момент завершення сесії */
+    /* E9-1: перерва в момент завершення сесії. */
     arb_init(&a);
+
     ev(&a, EVT_FOCUS_START, 1, 1, "Сесія", &o);
     ev(&a, EVT_BREAK_DUE, 0, 0, NULL, &o);
+
     CHECK(arb_layer(&a) == ARB_LAYER_BREAK);
-    CHECK(!ev(&a, EVT_FOCUS_DONE, 1, 1, "Сесія", &o));   /* перерва лишається зверху */
+
+    CHECK(!ev(&a, EVT_FOCUS_DONE, 1, 1, "Сесія", &o));
     CHECK(arb_layer(&a) == ARB_LAYER_BREAK);
-    CHECK(ev(&a, EVT_BREAK_DONE, 0, 0, NULL, &o));       /* потім банер із сигналом */
+
+    CHECK(ev(&a, EVT_BREAK_DONE, 0, 0, NULL, &o));
     CHECK(o.screen == SCREEN_FOCUS);
     CHECK(o.sound == SOUND_BEEP_DONE);
     CHECK(strcmp(o.text, "Сесія") == 0);
 
-    /* E9-2: задача під час перерви */
+    /* E9-2: задача під час перерви. */
     arb_init(&a);
+
     ev(&a, EVT_BREAK_DUE, 0, 0, NULL, &o);
+
     CHECK(ev(&a, EVT_TASK_DUE, 1, 0, "Задача", &o));
     CHECK(o.screen == SCREEN_TASK);
+
     CHECK(ev(&a, EVT_TASK_SEEN, 1, 0, NULL, &o));
     CHECK(o.screen == SCREEN_BREAK);
-    CHECK(o.sound == SOUND_NONE);                         /* перерва вже звучала */
+    CHECK(o.sound == SOUND_NONE);
 
-    /* E9-3: людина не повернулась після перерви */
+    /* E9-3: людина не повернулась після перерви. */
     arb_init(&a);
+
     ev(&a, EVT_BREAK_DUE, 0, 0, NULL, &o);
     ev(&a, EVT_BREAK_DONE, 0, 0, NULL, &o);
+
     CHECK(arb_layer(&a) == ARB_LAYER_IDLE);
+
     CHECK(ev(&a, EVT_ABSENCE_ALERT, 0, 0, NULL, &o));
     CHECK(o.screen == SCREEN_ABSENCE_ALERT);
+
     CHECK(ev(&a, EVT_PRESENCE_BACK, 0, 0, NULL, &o));
     CHECK(o.screen == SCREEN_IDLE);
 
-    /* E9-4: сесія й задача одночасно */
+    /* E9-4: сесія й задача одночасно. */
     arb_init(&a);
+
     ev(&a, EVT_FOCUS_START, 1, 25, "Сесія", &o);
+
     ticks(&a, 30);
+
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_RUNNING, 1, "Сесія", 1500, 1470, &o));
+
     CHECK(ev(&a, EVT_TASK_DUE, 4, 0, "Задача", &o));
     CHECK(o.screen == SCREEN_TASK);
+
     ticks(&a, 30);
-    CHECK(ev(&a, EVT_TASK_DONE, 4, 0, NULL, &o));         /* "виконано" одразу з DUE */
+
+    CHECK(!arb_sync_focus(&a, ARB_FOCUS_RUNNING, 1, "Сесія", 1500, 1440, &o));
+
+    CHECK(arb_layer(&a) == ARB_LAYER_TASK);
+
+    CHECK(ev(&a, EVT_TASK_DONE, 4, 0, NULL, &o));
     CHECK(o.screen == SCREEN_FOCUS);
-    CHECK(o.value == 25 * 60 - 60);                       /* час сесії не загубився */
+    CHECK(o.value == 25 * 60 - 60);
 }
 
 /* Випадкові послідовності подій проти простої моделі: які шари активні. */
@@ -450,7 +520,7 @@ static bool sound_allowed(arb_layer_t l, sound_t s)
 static void test_random_against_model(void)
 {
     arbiter_t a; ui_cmd_t o;
-    bool due[FD_MAX_TASKS + 4] = { false };       /* індекс = id (1..19) */
+    bool due[FD_MAX_TASKS + 4] = { false };       /* ╤Ц╨╜╨┤╨╡╨║╤Б = id (1..19) */
     int  due_n = 0, banner = 0;
     bool absence = false, brk = false, focus = false;
     int  bad_layer = 0, bad_cmd = 0;
@@ -515,12 +585,16 @@ static void test_random_against_model(void)
 static void test_text_and_nulls(void)
 {
     arbiter_t a; ui_cmd_t o; event_t e;
+
     arb_init(&a);
 
     memset(&e, 0, sizeof(e));
+
     e.type = EVT_TASK_DUE;
     e.id = 1;
-    memset(e.text, 'x', FD_TEXT_MAX);                    /* без '\0' */
+
+    memset(e.text, 'x', FD_TEXT_MAX);
+
     CHECK(arb_handle_event(&a, &e, &o));
     CHECK(strlen(o.text) == FD_TEXT_MAX - 1);
 
@@ -528,15 +602,25 @@ static void test_text_and_nulls(void)
     CHECK(strlen(ARB_TEXT_BREAK) < FD_TEXT_MAX);
 
     arb_init(NULL);
+
     CHECK(!arb_handle_event(NULL, &e, &o));
     CHECK(!arb_handle_event(&a, NULL, &o));
     CHECK(!arb_handle_event(&a, &e, NULL));
+
     CHECK(!arb_tick(NULL, 1, &o));
     CHECK(!arb_tick(&a, 1, NULL));
+
     CHECK(!arb_current(NULL, &o));
     CHECK(!arb_current(&a, NULL));
+
     CHECK(!arb_sync_tasks(NULL, NULL, 0, &o));
+
+    CHECK(!arb_sync_focus(NULL, ARB_FOCUS_RUNNING, 1, "Test", 60, 30, &o));
+
+    CHECK(!arb_sync_focus(&a, ARB_FOCUS_RUNNING, 1, "Test", 60, 30, NULL));
+
     CHECK(arb_layer(NULL) == ARB_LAYER_IDLE);
+
     CHECK(strcmp(arb_layer_name(ARB_LAYER_TASK), "TASK") == 0);
     CHECK(strcmp(arb_layer_name(ARB_LAYER_ABSENCE), "ABSENCE") == 0);
     CHECK(strcmp(arb_layer_name(ARB_LAYER_IDLE), "IDLE") == 0);
@@ -546,32 +630,117 @@ static void test_text_and_nulls(void)
     CHECK(strcmp(arb_layer_name((arb_layer_t)99), "?") == 0);
 }
 
-/* Відновлення сесії з NVS: арбітру подаються START + PAUSE/RESUME/SUSPENDED
- * (так робить sync_arbiter_session). Екран має показати сесію, а не таймер. */
+/* Відображення відновленої сесії через arb_sync_focus. */
 static void test_restored_session_visible(void)
 {
     arbiter_t a; ui_cmd_t o;
 
     arb_init(&a);
-    ev(&a, EVT_FOCUS_START, 2, 25, "Second goal", &o);
-    CHECK(ev(&a, EVT_FOCUS_PAUSE, 2, 1483, NULL, &o));
+
+    /* Без синхронізації сесія невидима. */
+    CHECK(!ev(&a, EVT_FOCUS_RESUME, 2, 1483, NULL, &o));
+    CHECK(arb_layer(&a) == ARB_LAYER_IDLE);
+
+    /* Відновлення активної сесії. */
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_RUNNING, 2, "Second goal", 1500, 1483, &o));
+
+    CHECK(o.screen == SCREEN_FOCUS);
+    CHECK(o.value == 1483);
+    CHECK(o.sound == SOUND_NONE);
+    CHECK(arb_layer(&a) == ARB_LAYER_FOCUS);
+
+    /* Перехід на паузу. */
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_PAUSED, 2, "Second goal", 1500, 1483, &o));
+
     CHECK(o.screen == SCREEN_FOCUS_PAUSED);
     CHECK(o.value == 1483);
-    CHECK(arb_layer(&a) == ARB_LAYER_FOCUS);
-    CHECK(ev(&a, EVT_FOCUS_RESUME, 2, 1483, NULL, &o));  /* людина повернулась */
+
+    CHECK(ticks(&a, 100) == 0);
+
+    CHECK(arb_current(&a, &o));
+    CHECK(o.value == 1483);
+
+    /* Повторна синхронізація без змін. */
+    CHECK(!arb_sync_focus(&a, ARB_FOCUS_PAUSED, 2, "Second goal", 1500, 1483, &o));
+
+    /* Продовження сесії. */
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_RUNNING, 2, "Second goal", 1500, 1483, &o));
+
     CHECK(o.screen == SCREEN_FOCUS);
     CHECK(o.value == 1483);
 
+    /* Відновлення призупиненої сесії. */
     arb_init(&a);
-    ev(&a, EVT_FOCUS_START, 2, 25, "Second goal", &o);
-    CHECK(ev(&a, EVT_FOCUS_SUSPENDED, 2, 900, NULL, &o));
+
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_SUSPENDED, 2, "Second goal", 1500, 900, &o));
+
     CHECK(o.screen == SCREEN_FOCUS_PAUSED);
     CHECK(o.value == 900);
+    CHECK(o.ring_mode == RING_STATIC);
+    CHECK(o.sound == SOUND_NONE);
 
-    /* Без синхронізації відновлена сесія для арбітра невидима. */
-    arb_init(&a);
-    CHECK(!ev(&a, EVT_FOCUS_RESUME, 2, 1483, NULL, &o));
+    /* Сесії більше немає. */
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_NONE, 0, NULL, 0, 0, &o));
+
+    CHECK(o.screen == SCREEN_IDLE);
     CHECK(arb_layer(&a) == ARB_LAYER_IDLE);
+}
+
+/* Перевірка аргументів синхронізації. */
+static void test_sync_focus_validation(void)
+{
+    arbiter_t a; ui_cmd_t o;
+
+    arb_init(&a);
+
+    CHECK(!arb_sync_focus(&a, ARB_FOCUS_RUNNING, 0, "Test", 60, 30, &o));
+
+    CHECK(!arb_sync_focus(&a, ARB_FOCUS_RUNNING, 1, "Test", 0, 30, &o));
+
+    CHECK(!arb_sync_focus(&a, (arb_focus_t)99, 1, "Test", 60, 30, &o));
+
+    CHECK(arb_layer(&a) == ARB_LAYER_IDLE);
+
+    /* Залишок не може перевищувати загальну тривалість. */
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_RUNNING, 1, "Test", 60, 100, &o));
+
+    CHECK(o.screen == SCREEN_FOCUS);
+    CHECK(o.value == 60);
+    CHECK(o.ring_value == 0);
+
+    /* Повторний стан не створює зайву команду. */
+    CHECK(!arb_sync_focus(&a, ARB_FOCUS_RUNNING, 1, "Test", 60, 60, &o));
+}
+
+/* Синхронізація паузи, коли поверх сесії показано задачу. */
+static void test_sync_hidden_focus(void)
+{
+    arbiter_t a; ui_cmd_t o;
+
+    arb_init(&a);
+
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_RUNNING, 1, "Focus", 600, 500, &o));
+
+    CHECK(o.screen == SCREEN_FOCUS);
+
+    CHECK(ev(&a, EVT_TASK_DUE, 5, 0, "Task", &o));
+    CHECK(o.screen == SCREEN_TASK);
+
+    CHECK(!arb_sync_focus(&a, ARB_FOCUS_PAUSED, 1, "Focus", 600, 490, &o));
+
+    CHECK(arb_layer(&a) == ARB_LAYER_TASK);
+
+    CHECK(ev(&a, EVT_TASK_SEEN, 5, 0, NULL, &o));
+
+    CHECK(o.screen == SCREEN_FOCUS_PAUSED);
+    CHECK(o.value == 490);
+    CHECK(strcmp(o.text, "Focus") == 0);
+    CHECK(o.sound == SOUND_NONE);
+
+    CHECK(arb_sync_focus(&a, ARB_FOCUS_RUNNING, 1, "Focus", 600, 490, &o));
+
+    CHECK(o.screen == SCREEN_FOCUS);
+    CHECK(o.value == 490);
 }
 
 int main(void)
@@ -590,6 +759,8 @@ int main(void)
     test_random_against_model();
     test_text_and_nulls();
     test_restored_session_visible();
+    test_sync_focus_validation();
+    test_sync_hidden_focus();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
