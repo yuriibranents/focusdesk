@@ -261,14 +261,56 @@ bool arb_handle_event(arbiter_t *a, const event_t *in, ui_cmd_t *out)
 bool arb_tick(arbiter_t *a, uint32_t dt_s, ui_cmd_t *out)
 {
     if (!a || !out) return false;
-    if (a->focus == ARB_FOCUS_RUNNING)
-        a->focus_remaining_s = sub_sat(a->focus_remaining_s, dt_s);
     if (a->done_left_s > 0) {
         a->done_left_s = sub_sat(a->done_left_s, dt_s);
         if (a->done_left_s == 0) a->snd_done = false;
     }
     return emit(a, false, out);
 }
+
+bool arb_sync_focus(arbiter_t *a, arb_focus_t state,
+                    uint16_t id, const char *title,
+                    uint32_t total_s, uint32_t remaining_s,
+                    ui_cmd_t *out)
+{
+    if (!a || !out) return false;
+
+    switch (state) {
+    case ARB_FOCUS_NONE:
+        a->focus = ARB_FOCUS_NONE;
+        a->focus_id = 0;
+        memset(a->focus_title, 0, sizeof(a->focus_title));
+        a->focus_total_s = 0;
+        a->focus_remaining_s = 0;
+        break;
+
+    case ARB_FOCUS_RUNNING:
+    case ARB_FOCUS_PAUSED:
+    case ARB_FOCUS_SUSPENDED: {
+        if (id == 0 || total_s == 0) return false;
+
+        char safe_title[FD_TEXT_MAX];
+        copy_text(safe_title, title);
+
+        a->focus = state;
+        a->focus_id = id;
+        copy_text(a->focus_title, safe_title);
+        a->focus_total_s = total_s;
+        a->focus_remaining_s = remaining_s > total_s
+                             ? total_s : remaining_s;
+
+        a->done_left_s = 0;
+        a->snd_done = false;
+        break;
+    }
+
+    default:
+        return false;
+    }
+
+    return emit(a, false, out);
+}
+
 
 bool arb_sync_tasks(arbiter_t *a, const task_t *tasks, uint8_t count,
                     ui_cmd_t *out)

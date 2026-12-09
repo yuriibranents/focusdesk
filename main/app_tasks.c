@@ -108,9 +108,30 @@ static void post_simple(event_type_t type, int32_t value)
 /* Logic Task                                                         */
 /* ------------------------------------------------------------------ */
 
+/* Збереження останньої команди UI при переповненні черги. */
+static ui_cmd_t s_pending_ui;
+static bool s_ui_pending;
+
+static void flush_ui_cmd(void)
+{
+    if (!s_ui_pending) return;
+    if (event_bus_post_ui(&s_pending_ui, 0) == FD_OK) {
+        s_ui_pending = false;
+    }
+}
+
 static void post_ui_cmd(const ui_cmd_t *cmd)
 {
-    (void)event_bus_post_ui(cmd, 0);
+    sound_t sound = cmd->sound;
+    if (s_ui_pending && sound == SOUND_NONE &&
+        s_pending_ui.screen == cmd->screen &&
+        strcmp(s_pending_ui.text, cmd->text) == 0) {
+        sound = s_pending_ui.sound;
+    }
+    s_pending_ui = *cmd;
+    s_pending_ui.sound = sound;
+    s_ui_pending = true;
+    flush_ui_cmd();
 }
 
 /* Logic Task: покласти актуальні цілі в знімок для UI. */
@@ -349,38 +370,24 @@ static bool prepare_goal_start(focus_session_t *fs, const event_t *in)
     return true;
 }
 
-/* Після відновлення з NVS сесія є, а арбітр про неї нічого не знає, і екран
- * лишається на таймері. Повідомляємо арбітру стан сесії тими самими подіями,
- * що були б під час роботи. */
+/* Синхронізація арбітра з актуальним станом focus_session,
+ * зокрема після відновлення сесії з NVS. */
 static void sync_arbiter_session(const focus_session_t *fs)
 {
-    fs_state_t st = fs_state(fs);
-    const goal_t *g = fs_goal(fs);
-    event_t ev;
-    ui_cmd_t cmd;
-
-    if (!g || (st != FS_RUNNING && st != FS_PAUSED && st != FS_SUSPENDED)) {
-        return;
+    arb_focus_t state = ARB_FOCUS_NONE;
+    switch (fs_state(fs)) {
+    case FS_RUNNING:   state = ARB_FOCUS_RUNNING; break;
+    case FS_PAUSED:    state = ARB_FOCUS_PAUSED; break;
+    case FS_SUSPENDED: state = ARB_FOCUS_SUSPENDED; break;
+    default: break;
     }
-
-    memset(&ev, 0, sizeof ev);
-    ev.type = EVT_FOCUS_START;
-    ev.id = g->id;
-    ev.value = (int32_t)g->minutes;
-    memcpy(ev.text, g->title, sizeof ev.text);
-    ev.text[sizeof ev.text - 1] = '\0';
-    (void)arb_handle_event(&s_arb, &ev, &cmd);
-
-    ev.type = (st == FS_SUSPENDED) ? EVT_FOCUS_SUSPENDED
-            : (st == FS_PAUSED)    ? EVT_FOCUS_PAUSE
-                                   : EVT_FOCUS_RESUME;
-    ev.value = (int32_t)fs_remaining_seconds(fs);
-    if (arb_handle_event(&s_arb, &ev, &cmd)) {
+    const goal_t *g = fs_goal(fs);
+    ui_cmd_t cmd;
+    if (arb_sync_focus(&s_arb, state, g ? g->id : 0,
+                       g ? g->title : NULL, fs->total_s,
+                       fs_remaining_seconds(fs), &cmd)) {
         post_ui_cmd(&cmd);
     }
-    ESP_LOGI(TAG, "storage: session goal id=%u %s, %us left shown on screen",
-             (unsigned)g->id, fs_state_name(st),
-             (unsigned)fs_remaining_seconds(fs));
 }
 
 static void handle_input(
@@ -403,6 +410,11 @@ static void handle_input(
      * Інакше вона спрацювала б як пауза/продовження ЧУЖОЇ сесії. */
     if (in->type == EVT_FOCUS_START && in->id != 0 &&
         !prepare_goal_start(fs, in)) {
+        sync_arbiter_session(fs);
+        ui_cmd_t current;
+        if (arb_current(&s_arb, &current)) {
+            post_ui_cmd(&current);
+        }
         return;
     }
 
@@ -426,6 +438,7 @@ static void handle_input(
             post_ui_cmd(&cmd);
         }
     }
+    sync_arbiter_session(fs);
 }
 
 static void handle_tick(
@@ -460,6 +473,7 @@ static void handle_tick(
 
     ui_cmd_t cmd;
 
+    sync_arbiter_session(fs);
     if (arb_tick(&s_arb, dt_s, &cmd)) {
         post_ui_cmd(&cmd);
     }
@@ -555,6 +569,13 @@ static void logic_task(void *arg)
         }
 
         sync_arbiter_session(&fs);
+        const goal_t *g = fs_goal(&fs);
+        fs_state_t st = fs_state(&fs);
+        if (g && (st == FS_RUNNING || st == FS_PAUSED || st == FS_SUSPENDED)) {
+            ESP_LOGI(TAG, "storage: session goal id=%u %s, %us left",
+                     (unsigned)g->id, fs_state_name(st),
+                     (unsigned)fs_remaining_seconds(&fs));
+        }
     } else {
         ESP_LOGE(
             TAG,
@@ -611,6 +632,8 @@ static void logic_task(void *arg)
 
     for (;;) {
 
+        flush_ui_cmd();
+
         /* C7: обробка отриманих MQTT-розкладів. */
         process_mqtt_schedules();
 
@@ -641,6 +664,8 @@ static void logic_task(void *arg)
 
             handle_tick(dt_s, &sm, &fs);
         }
+
+        flush_ui_cmd();
 
         app_heartbeat(FD_HB_LOGIC);
 
