@@ -257,15 +257,31 @@ static void test_input(void)
         CHECK(!ui_ctrl_input(&u, UI_IN_NEXT, &ev));
     }
 
-    /* TASK: коротке (енкодер або кнопка) = «бачу», утримання = «виконано», id = 0 */
+    /* TASK: коротке = «бачу», утримання = «виконано». */
     c = mk(SCREEN_TASK, "Здати звіт", 1);
+    c.task_id = 42;
     ui_ctrl_command(&u, &c);
-    CHECK(ui_ctrl_input(&u, UI_IN_SELECT, &ev) && ev.type == EVT_TASK_SEEN && ev.id == 0);
-    CHECK(ui_ctrl_input(&u, UI_IN_ACTION, &ev) && ev.type == EVT_TASK_SEEN && ev.id == 0);
-    CHECK(ui_ctrl_input(&u, UI_IN_LONG, &ev) && ev.type == EVT_TASK_DONE && ev.id == 0);
+
+    CHECK(ui_ctrl_input(&u, UI_IN_SELECT, &ev)
+          && ev.type == EVT_TASK_SEEN && ev.id == 42);
+
+    CHECK(ui_ctrl_input(&u, UI_IN_ACTION, &ev)
+          && ev.type == EVT_TASK_SEEN && ev.id == 42);
+
+    CHECK(ui_ctrl_input(&u, UI_IN_LONG, &ev)
+          && ev.type == EVT_TASK_DONE && ev.id == 42);
+
     CHECK(!ui_ctrl_input(&u, UI_IN_NEXT, &ev));
     CHECK(!ui_ctrl_input(&u, UI_IN_NONE, &ev));
     CHECK(!ui_ctrl_input(&u, UI_IN_SELECT, NULL));
+
+    /* Без коректного ID події задачі не створюються. */
+    c.task_id = 0;
+    ui_ctrl_command(&u, &c);
+
+    CHECK(!ui_ctrl_input(&u, UI_IN_SELECT, &ev));
+    CHECK(!ui_ctrl_input(&u, UI_IN_ACTION, &ev));
+    CHECK(!ui_ctrl_input(&u, UI_IN_LONG, &ev));
 
     /* ABSENCE/ERROR: кнопки ігноруються */
     ui_screen_t ignored[] = { SCREEN_ABSENCE_ALERT, SCREEN_ERROR };

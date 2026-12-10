@@ -66,6 +66,7 @@ static arb_layer_t build_view(const arbiter_t *a, ui_cmd_t *v, uint32_t *ident)
         v->ring_mode = RING_BLINK_FAST;
         set_rgb(v, ARB_RGB_TASK);
         v->value = a->due_count;
+        v->task_id = a->due[0].id;
         copy_text(v->text, a->due[0].text);
         *ident = make_ident(ARB_LAYER_TASK, 0, a->due[0].id);
         return ARB_LAYER_TASK;
