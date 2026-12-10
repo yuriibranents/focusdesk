@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-#define FD_API_VERSION      2       /* збільшувати при зміні контракту */
+#define FD_API_VERSION      3       /* збільшувати при зміні контракту */
 #define FOCUSDESK_COMMON_VERSION FD_API_VERSION  /* сумісність зі старим app_main.c */
 
 /* ---------- Ліміти ---------- */
@@ -119,6 +119,7 @@ typedef struct {
     sound_t     sound;
     int32_t     value;      /* залишок часу, с (для екрана) */
     char        text[FD_TEXT_MAX];
+    uint16_t    task_id;
 } ui_cmd_t;
 
 /* ---------- Дані розкладу ---------- */

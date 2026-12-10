@@ -104,16 +104,19 @@ bool ui_ctrl_input(ui_ctrl_t *u, ui_input_t in, event_t *out)
         return false;
 
     case SCREEN_TASK:
-        if (!out) return false;
-        if (in == UI_IN_SELECT || in == UI_IN_ACTION) {
-            fill_event(out, EVT_TASK_SEEN, 0);       /* id = 0: найстаріша задача */
-            return true;
-        }
-        if (in == UI_IN_LONG) {
-            fill_event(out, EVT_TASK_DONE, 0);
-            return true;
-        }
-        return false;
+    if (!out || u->cmd.task_id == 0) return false;
+
+    if (in == UI_IN_SELECT || in == UI_IN_ACTION) {
+        fill_event(out, EVT_TASK_SEEN, u->cmd.task_id);
+        return true;
+    }
+
+    if (in == UI_IN_LONG) {
+        fill_event(out, EVT_TASK_DONE, u->cmd.task_id);
+        return true;
+    }
+
+    return false;
 
     default:
         return false;

@@ -175,3 +175,21 @@ target_include_directories(test_input_decode PRIVATE
   ../../components/input/include
   ../../components/buzzer/include)
 add_test(NAME input_decode COMMAND test_input_decode)
+
+add_executable(test_task_ui_integration
+  test_task_ui_integration.c
+  ../../components/arbiter/arbiter.c
+  ../../components/task_scheduler/task_scheduler.c
+  ../../components/ui/ui_core.c
+  ../../components/screens/screens.c
+  ../../components/screens/display_text.c)
+
+target_include_directories(test_task_ui_integration PRIVATE
+  ../../components/focusdesk_common/include
+  ../../components/arbiter/include
+  ../../components/task_scheduler/include
+  ../../components/ui/include
+  ../../components/screens/include)
+
+add_test(NAME task_ui_integration
+  COMMAND test_task_ui_integration)
