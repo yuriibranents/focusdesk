@@ -32,6 +32,9 @@ fd_err_t event_bus_receive_ui(ui_cmd_t *c, uint32_t timeout_ms);
 /* Скільки повідомлень відкинуто через повну чергу від init. */
 uint32_t event_bus_dropped_events(void);
 uint32_t event_bus_dropped_ui(void);
+/* TEMP_DIAG: queue statistics */
+uint32_t event_bus_events_depth(void);
+uint32_t event_bus_events_peak(void);
 
 #ifdef __cplusplus
 }

@@ -41,4 +41,8 @@ static inline BaseType_t xQueueReceive(QueueHandle_t q, void *it, TickType_t t)
     q->count--;
     return pdTRUE;
 }
+static inline unsigned uxQueueMessagesWaiting(QueueHandle_t q)
+{
+    return q->count;
+}
 #endif

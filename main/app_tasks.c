@@ -56,6 +56,15 @@ static task_scheduler_t s_ts;
 static arbiter_t        s_arb;
 static fd_saver_t       s_saver;
 static atomic_bool s_logic_ready = false;
+/* TEMP_DIAG: Logic Task statistics */
+static struct {
+    uint32_t count;
+    int64_t latency_min;
+    int64_t latency_max;
+    int64_t latency_sum;
+    int64_t processing_max;
+    int64_t storage_max;
+} s_diag;
 
 /* C5: знімок списку цілей для UI Task. Цілі живуть у s_ts (власність Logic Task),
  * тому UI читає копію під м'ютексом; ver росте при кожному оновленні. */
@@ -75,6 +84,64 @@ static QueueHandle_t s_q_btn;       /* кнопки -> UI Task (uint8_t = ui_inp
 static uint32_t now_ms(void)
 {
     return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+/* TEMP_DIAG: collect event statistics */
+static void diag_record_event(
+    int64_t latency_us,
+    int64_t processing_us
+)
+{
+    if (latency_us < 0) return;
+
+    if (s_diag.count == 0 ||
+        latency_us < s_diag.latency_min) {
+        s_diag.latency_min = latency_us;
+    }
+
+    if (latency_us > s_diag.latency_max) {
+        s_diag.latency_max = latency_us;
+    }
+
+    if (processing_us > s_diag.processing_max) {
+        s_diag.processing_max = processing_us;
+    }
+
+    s_diag.latency_sum += latency_us;
+    s_diag.count++;
+}
+
+/* TEMP_DIAG: periodic statistics output */
+static void diag_report(void)
+{
+    int64_t avg = s_diag.count
+        ? s_diag.latency_sum / s_diag.count
+        : 0;
+
+    ESP_LOGI(TAG,
+        "DIAG QUEUE: current=%u/%u peak=%u/%u dropped=%u",
+        (unsigned)event_bus_events_depth(),
+        (unsigned)FD_Q_EVENTS_LEN,
+        (unsigned)event_bus_events_peak(),
+        (unsigned)FD_Q_EVENTS_LEN,
+        (unsigned)event_bus_dropped_events());
+
+    ESP_LOGI(TAG,
+        "DIAG LATENCY: count=%u min=%lld avg=%lld max=%lld us",
+        (unsigned)s_diag.count,
+        (long long)s_diag.latency_min,
+        (long long)avg,
+        (long long)s_diag.latency_max);
+
+    ESP_LOGI(TAG,
+        "DIAG PROCESSING: max=%lld us",
+        (long long)s_diag.processing_max);
+
+    ESP_LOGI(TAG,
+        "DIAG STORAGE: max=%lld us",
+        (long long)s_diag.storage_max);
+
+    memset(&s_diag, 0, sizeof(s_diag));
 }
 
 /* Unix-час UTC від SNTP або -1 до першої синхронізації.
@@ -479,6 +546,9 @@ static void handle_tick(
     }
 
     /* B8: збереження стану в NVS. */
+    // TEMP_DIAG: storage processing time
+    int64_t storage_start_us = esp_timer_get_time();
+
     uint32_t saved = fd_saver_tick(
         &s_saver,
         dt_s,
@@ -486,6 +556,12 @@ static void handle_tick(
         fs,
         &s_ts
     );
+
+    int64_t storage_us = esp_timer_get_time() - storage_start_us;
+
+    if (storage_us > s_diag.storage_max) {
+        s_diag.storage_max = storage_us;
+    }
 
     if (saved & FD_SAVE_RT) {
         ESP_LOGI(
@@ -629,6 +705,7 @@ static void logic_task(void *arg)
     atomic_store(&s_logic_ready, true);
 
     uint32_t last_tick_ms = now_ms();
+    uint32_t last_diag_ms = last_tick_ms;
 
     for (;;) {
 
@@ -652,7 +729,16 @@ static void logic_task(void *arg)
         event_t in;
 
         if (event_bus_receive(&in, wait_ms) == FD_OK) {
+            // TEMP_DIAG: event delivery latency
+            int64_t start_us = esp_timer_get_time();
+            int64_t latency_us = start_us - in.ts_us;
+
             handle_input(&in, &sm, &fs);
+
+            int64_t processing_us =
+                esp_timer_get_time() - start_us;
+
+            diag_record_event(latency_us, processing_us);
         }
 
         elapsed = now_ms() - last_tick_ms;
@@ -668,6 +754,11 @@ static void logic_task(void *arg)
         flush_ui_cmd();
 
         app_heartbeat(FD_HB_LOGIC);
+        /* TEMP_DIAG: report every 10 seconds */
+        if ((uint32_t)(now_ms() - last_diag_ms) >= 10000u) {
+            last_diag_ms = now_ms();
+            diag_report();
+        }
 
         static uint32_t last_wm_ms;
 

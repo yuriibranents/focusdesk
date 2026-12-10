@@ -175,3 +175,17 @@ target_include_directories(test_input_decode PRIVATE
   ../../components/input/include
   ../../components/buzzer/include)
 add_test(NAME input_decode COMMAND test_input_decode)
+
+
+add_executable(test_presence_queue
+  test_presence_queue.c
+  ../../components/event_bus/event_bus.c
+  ../../components/presence/presence_filter.c)
+
+target_include_directories(test_presence_queue PRIVATE
+  fake
+  ../../components/focusdesk_common/include
+  ../../components/event_bus/include
+  ../../components/presence/include)
+
+add_test(NAME presence_queue COMMAND test_presence_queue)
